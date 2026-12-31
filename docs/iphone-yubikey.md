@@ -1,0 +1,143 @@
+# iPhone＋YubiKeyでSSH承認する試作
+
+Ubuntu上のOpenSSHと、iOS 17以降の実機iPhoneが対象です。Face IDまたはTouch ID、端末のパスコード、FIDO2 PINに対応したYubiKeyを用意します。検証中はUbuntuの管理コンソールと既存のSSH接続を維持してください。
+
+## 1. 承認サーバーを設定する
+
+PAM保護が無効な検証用Ubuntuで、ホストごとに実行します。
+
+```sh
+cargo build --locked --release --workspace
+sudo bash scripts/install-from-build.sh
+sudo bash scripts/install-mobile-from-build.sh
+```
+
+各ホストの `/etc/saspam/mobile.env` をroot所有で作ります。`SASPAM_RP_ID` はiPhoneの認証ブラウザが開くHTTPSホスト名と完全に一致させます。たとえばサーバー2台なら、1台目は `prod-01.example-tailnet.ts.net`、2台目は `staging-01.example-tailnet.ts.net` を指定します。
+
+```ini
+SASPAM_RP_ID=prod-01.example-tailnet.ts.net
+```
+
+`sudoedit /etc/saspam/config.toml` で値を設定します。既に同じセクションがある場合は、その中の値を更新してください。
+
+```toml
+[general]
+server_name = "prod-01"
+timeout_seconds = 120
+language = "ja"
+
+[discord]
+enabled = false
+
+[mobile]
+required = true
+approvers = 1
+```
+
+通常のOpenSSHで `UsePAM yes` と `AuthenticationMethods publickey` が適用されていることを確認します。`LoginGraceTime` は、一次認証とiPhoneでの承認を合わせた時間より長くなるよう検証してください。セットアップはsshdの設定を自動変更しません。
+
+```sh
+sudo /usr/local/bin/saspamd --check-config --config /etc/saspam/config.toml
+sudo systemctl enable --now saspam-mobile-verifier.service saspamd.service saspam-mobile-gateway.service
+sudo systemctl restart saspamd.service saspam-mobile-verifier.service
+```
+
+### Tailscaleを使う場合
+
+MagicDNSとHTTPS証明書を有効にしたtailnetで、**各Ubuntuホスト**のループバック上にある承認サービスをTailscale Serveで配信します。表示されたHTTPSホスト名を `SASPAM_RP_ID` に指定します。iPhoneは同じtailnetに接続し、承認者から対象ノードのTCP 443への接続をTailscaleのアクセスポリシーで許可します。SSHクライアントにも、通常のOpenSSHが待ち受けるポートへのアクセス権が必要です。
+
+```sh
+sudo tailscale serve --bg http://127.0.0.1:8786
+tailscale serve status
+```
+
+PAMを通す接続には、各Ubuntuの通常のOpenSSHを使います。Tailscale SSHを有効にすると、tailnet内のポート22をTailscale自身が扱うため、このPAM承認経路から外れます。対象ホストでTailscale SSHが有効になっている場合は、既存利用者への影響を確認した上で無効にするか、通常のOpenSSHの別ポートを選んでください。承認サイトはTailscale Serveでtailnet内に限定します。 [Tailscale Serve](https://tailscale.com/docs/features/tailscale-serve) · [Tailscale SSH](https://tailscale.com/docs/features/tailscale-ssh)
+
+通常のHTTPSリバースプロキシを使う場合は、iPhoneから到達できる正規のTLS証明書付きのホストを用意します。`/mobile/v1/*` のGETとPOSTを、パスを保ったまま `127.0.0.1:8786` へ転送します。POST本文のログは無効にし、接続数・レートを制限してください。
+
+## 2. GitHub ReleasesのIPAを各自で入れる
+
+公開せずに試す場合は、Actions の **iPhone IPA** でタグを空欄にするか、専用の `build/iphone-ipa` ブランチにプッシュします。実行結果の **iphone-unsigned-ipa** をダウンロードし、ZIPを展開して中の `DisnanaApproval.ipa` をSideStoreで開きます。Macではプロジェクトルートで `bash ios/build-unsigned-ipa.sh` を実行すると `dist/` に未署名IPAが生成されます。
+
+管理者は、iPhoneアプリを含むタグでGitHub Releaseを作成し、Actionsの **iPhone IPA** を実行します。対象のタグを指定すると、macOSランナーで署名前の `DisnanaApproval.ipa` を作り、そのリリースにSHA-256チェックサムと一緒に添付します。
+
+1. 各自がGitHub ReleasesからIPAをダウンロードし、自分のApple Accountで設定したSideStoreなどで署名してインストールします。MacとXcodeがある場合は `ios/DisnanaApproval.xcodeproj` を開き、Personal Teamで直接Runする方法もあります。
+2. SideStoreで入れる・更新する間はSideStore用のVPNに接続します。作業が終わったらTailscaleに切り替えてから、SSH承認アプリを開きます。無料署名は7日で失効するので、期限前にSideStoreで更新します。
+3. 管理者からホストごとの招待JSONを受け取り、アプリの「サーバー」タブで「サーバーを追加」を選んで貼り付けます。iPhoneでFace IDなどを済ませ、iOSの認証ブラウザでYubiKeyを使います。キーの確認後に「SSH承認アプリに戻る」を押します。
+4. 管理者は実機に表示された登録IDと照合コード全体を確認し、登録を有効化します。別のサーバーでもこの手順を繰り返します。
+
+更新で使うチームとアプリIDは維持します。署名方式やチームを変えて端末鍵を使えなくなった場合は、旧登録を失効させて再登録します。YubiKeyは対象ホストのHTTPSページでWebAuthnを実行するため、アプリにAssociated DomainsやNFC読み取りの追加権限は不要です。 [SideStoreのVPN設定](https://docs.sidestore.io/docs/installation/prerequisites) · [Tailscaleと他のVPN](https://tailscale.com/docs/reference/faq/other-vpns) · [AppleのPersonal Team](https://developer.apple.com/help/account/basics/about-your-developer-account/)
+
+管理側では対象のUbuntu上で実行します。`invite` の引数は承認者ラベルと、許可するSSHユーザー名です。招待は10分間・一度限りで、同じ期限内に照合と有効化を行います。
+
+```sh
+sudo -u saspam-verify /opt/saspam/mobile-venv/bin/python \
+  /opt/saspam/mobile/verifier.py --rp prod-01.example-tailnet.ts.net invite alice ubuntu
+
+sudo -u saspam-verify /opt/saspam/mobile-venv/bin/python \
+  /opt/saspam/mobile/verifier.py --rp prod-01.example-tailnet.ts.net activate PAIR_ID FINGERPRINT
+```
+
+## 3. 実際のSSHへの接続を確認する
+
+1. 招待の対象に含まれるLinuxユーザーで `sudo saspam test` を実行します。アプリの「承認」タブを更新し、対象ホストの `SASPAM-CLI-TEST` を開いて承認を試します。
+2. テスト成功後、検証用Ubuntuで `sudo saspam enable --ack-recovery --ack-tested` を実行します。既存接続を維持して、別のターミナルで `ssh -o ControlMaster=no -o ControlPath=none ubuntu@SSH_HOST` を試します。
+3. iPhoneのTailscaleを切った場合や、別ホストで登録した組を使った場合、承認を間に合わせなかった場合にも接続が許可されないことを確認します。別ホストの到達エラーは、他ホストの承認画面に影響しません。
+
+## 通知
+
+「通知」タブから「通知を許可」を選ぶと、アプリを開いている間は8秒おきに新しい要求を確認し、iOSのローカル通知を表示します。個人署名版で、ロック中やアプリを閉じた状態でも受け取る場合はBarkを使います。Bark通知をタップすると、承認アプリの一覧を開きます。
+
+```toml
+[bark]
+enabled = true
+server = "https://api.day.app"
+device_keys = ["最初のiPhoneのBarkキー", "予備または別の承認者のBarkキー"]
+```
+
+従来の `device_key` も併用でき、重複を除いて最大8件に送信します。通知本文は「承認要求あり」の案内のみで、リンク先は一覧です。接続情報の取得と承認は、アプリでサーバーに接続してから行います。APNsをアプリ自体に直接組み込む場合は、AppleのPush Notifications署名権限とプロバイダー設定が必要です。 [AppleのAPNs登録手順](https://developer.apple.com/documentation/usernotifications/registering-your-app-with-apns) · [Bark](https://github.com/Finb/Bark)
+
+## 予備キーの追加・交換
+
+サーバーの登録情報から、iPhoneの登録1件につきFIDOキーを最大5本まで登録できます。SSH承認には、そのiPhoneの端末署名と有効なFIDOキーのうち1本が必要です。予備には別の物理キーを使い、普段のキーと別の場所に保管してください。
+
+- **追加**では、新しいキーを登録したあと、登録済みのキー1本とiPhoneの生体認証でその変更を承認します。
+- **交換**では、交換対象を選んだあと、同じ手順で承認します。交換対象のキーがなくても、別の登録済みキー1本で変更できます。新しいキーの有効化と旧キーの失効はサーバー側で一緒に確定します。期限切れや同じ変更応答の再送は拒否されます。
+- **紛失時**は、管理コンソールから特定のキーだけを失効できます。最後のキーを失くした場合やiPhone自体が侵害された場合は、登録の組全体を失効させ、管理者の招待・照合で登録し直します。予備のiPhoneは別の組として登録できます。
+
+管理コンソールの操作例です。 `keys` で表示したIDを `revoke-key` に渡します。
+
+```sh
+sudo -u saspam-verify /opt/saspam/mobile-venv/bin/python \
+  /opt/saspam/mobile/verifier.py --rp prod-01.example-tailnet.ts.net keys PAIR_ID
+sudo -u saspam-verify /opt/saspam/mobile-venv/bin/python \
+  /opt/saspam/mobile/verifier.py --rp prod-01.example-tailnet.ts.net revoke-key PAIR_ID KEY_ID
+sudo -u saspam-verify /opt/saspam/mobile-venv/bin/python \
+  /opt/saspam/mobile/verifier.py --rp prod-01.example-tailnet.ts.net revoke PAIR_ID
+```
+
+失効は以後の承認判定に効きます。確立済みのSSHセッションを切る場合はSSHホスト側で終了します。監査は `journalctl -u saspamd` と `journalctl -u saspam-mobile-verifier` で確認できます。
+
+## 重要ホストで二人承認にする
+
+`[mobile]` の `approvers = 2` を設定し、管理者が別々の承認者ラベルで、それぞれのiPhone・YubiKeyを登録します。両者の承認対象に必要なSSHユーザーを含めます。最初の承認は保留になり、同じ要求への二人目の承認を受けるとSSHが許可されます。同じ承認者が予備キーや別端末で繰り返しても、二人分にはなりません。二人目を判定する時点で、失効した端末やキーによる一人目の承認も集計から外れます。
+
+完全に侵害されたiPhoneでは、攻撃者がアプリ画面を偽装し、持ち主を誘導してYubiKeyを使わせる可能性があります。二人承認では、もう一人が自分のiPhoneで接続情報を確認します。管理者は二人のiPhoneと物理キーが別々であることを登録時に確認してください。
+
+## iPhoneの保護と再送対策
+
+- アプリはサーバーごとにSecure Enclaveで端末鍵を生成します。パスコード必須かつ端末から移行できないKeychain項目として扱い、署名には現在登録されている生体情報を使います。Face IDやTouch IDの登録を変更したら端末鍵の再発行が必要です。
+- 署名対象には承認用の用途、APIのHTTPSオリジン、組のID、SSH要求ID、接続情報と期限が入ります。iOSの認証ブラウザからの戻りはランダムなセッション値で照合し、サーバーはそのブラウザのWebAuthnオリジンとRP ID、ユーザー検証済みフラグ、FIDO署名を検証します。
+- デーモンが期限と保留状態を確認しながら要求を一度だけ確定します。同じ応答を並行送信しても、確定処理を通るのは一回です。WebAuthn署名カウンターが利用できるキーでは、非増加の値も拒否します。カウンターを常に0とするキーにも、要求の一回性は適用されます。
+- 登録済み端末と外付けキーの両方が必要です。App Attestや端末鍵そのもののハードウェア証明は試作に含まず、機種の確認と初回の信頼は管理者立会いの登録に依存します。互いの予備には別の物理キーを使ってください。
+
+## iPhoneでの確認手順と画面の設計方針
+
+SSHを開始した人が、手元のiPhoneで自分の接続を見分け、承認結果まで確認できることを優先します。
+
+- 「承認」には全サーバーの要求を期限順に表示します。表示名が同じ場合も、登録したホスト名、SSHユーザー、接続元を照合してください。先頭の要求が本人のものとは限りません。
+- 各行をタップすると「接続内容を確認」が開きます。心当たりがなければ戻ってください。戻る操作で要求は失効しません。内容が一致したときだけ「YubiKeyで承認」を選びます。二人承認の待機中は接続の許可が確定していません。
+- 一部のサーバーで取得に失敗した場合は未取得の範囲を表示します。「サーバー」からホスト名で検索し、登録情報やエラーを確認できます。
+- 期限の近さだけで特定の要求を大きく表示せず、各行を同じ順序で比較できるようにします。警告色は残り30秒以下や取得エラーに使い、必ず文言を添えます。登録・鍵管理は「サーバー」にまとめます。
+
+画面を変更したら、同名のホスト、IPv6、期限切れ、全台・一部の取得失敗、未登録、検索結果なしを確認します。実機では文字を最大にした状態、画面の回転、VoiceOver、外付けキーボードでも、値の末尾と操作対象を確認できることを検証します。

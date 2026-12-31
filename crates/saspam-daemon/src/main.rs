@@ -1,6 +1,7 @@
 //! Root-owned, fail-closed, local-only approval coordinator.
 //! PAM IPC is root-only; the Bot IPC is accessible only to a dedicated group.
-//! There is no publicly reachable approval API in v0.1.x.
+//! Network approval adapters run outside the coordinator.
+mod mobile;
 use saspam_protocol::{AuthMethod, BotCommand, Decision, PamCommand, PendingRequest, Reply, Status, BOT_SOCKET, PAM_SOCKET, VERSION};
 use serde::Deserialize;
 use std::{collections::HashMap, env, ffi::CString, fs, io, os::{fd::AsRawFd, unix::{fs::{FileTypeExt, PermissionsExt}, net::UnixListener as StdUnixListener}}, path::Path, sync::Arc, time::{Duration, SystemTime, UNIX_EPOCH}};
@@ -25,34 +26,55 @@ struct Ntfy { enabled: bool, server: String, topic: String }
 impl Default for Ntfy { fn default() -> Self { Self { enabled: false, server: "https://ntfy.sh".into(), topic: String::new() } } }
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default)]
-struct Bark { enabled: bool, server: String, device_key: String }
-impl Default for Bark { fn default() -> Self { Self { enabled: false, server: "https://api.day.app".into(), device_key: String::new() } } }
+struct Bark { enabled: bool, server: String, device_key: String, device_keys: Vec<String> }
+impl Default for Bark { fn default() -> Self { Self { enabled: false, server: "https://api.day.app".into(), device_key: String::new(), device_keys: Vec::new() } } }
+impl Bark {
+    fn keys(&self) -> std::collections::BTreeSet<&str> {
+        self.device_keys.iter().map(String::as_str).chain([self.device_key.as_str()])
+            .filter(|key| !key.is_empty()).collect()
+    }
+}
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default)]
-struct Config { general: General, discord: Discord, ntfy: Ntfy, bark: Bark }
-impl Default for Config { fn default() -> Self { Self { general: General::default(), discord: Discord::default(), ntfy: Ntfy::default(), bark: Bark::default() } } }
+struct Config { general: General, discord: Discord, ntfy: Ntfy, bark: Bark, mobile: mobile::Config }
+impl Default for Config { fn default() -> Self { Self { general: General::default(), discord: Discord::default(), ntfy: Ntfy::default(), bark: Bark::default(), mobile: mobile::Config::default() } } }
 impl Config {
     fn load(path: &Path) -> Result<Self, String> {
         let raw = fs::read_to_string(path).map_err(|e| format!("read {}: {e}", path.display()))?;
-        let config: Config = toml::from_str(&raw).map_err(|e| e.to_string())?;
+        Self::parse(&raw)
+    }
+
+    fn parse(raw: &str) -> Result<Self, String> {
+        let config: Config = toml::from_str(raw).map_err(|e| e.to_string())?;
         if !(10..=180).contains(&config.general.timeout_seconds) { return Err("timeout must be between 10 and 180 seconds".into()); }
         if config.general.language != "ja" && config.general.language != "en" { return Err("unsupported language (ja/en)".into()); }
         if config.general.server_name.is_empty() || config.general.server_name.len() > 128 || config.general.server_name.chars().any(|c| c.is_control()) { return Err("invalid server_name".into()); }
-        // No web approval API in v0.1; never enable a gate that cannot be approved.
-        if !config.discord.enabled || !snowflake(&config.discord.guild_id) || !snowflake(&config.discord.channel_id)
-            || config.discord.allowed_role_ids.is_empty() || config.discord.allowed_role_ids.len() > 32
-            || config.discord.allowed_role_ids.iter().any(|id| !snowflake(id) || id == &config.discord.guild_id) {
-            return Err("Discord guild_id, channel_id and 1-32 allowed_role_ids are required (old user-ID config must be migrated via saspam setup)".into());
+        if !matches!(config.mobile.approvers, 1 | 2) || (!config.mobile.required && config.mobile.approvers != 1) {
+            return Err("mobile approvers must be 1 or 2; 2 requires mobile approval".into());
         }
-        let unique: std::collections::HashSet<_> = config.discord.allowed_role_ids.iter().collect();
-        if unique.len() != config.discord.allowed_role_ids.len() {
-            return Err("duplicate Discord approval role IDs".into());
+        if config.mobile.required && config.discord.enabled {
+            return Err("mobile approval requires discord.enabled = false".into());
+        }
+        if !config.mobile.required {
+            if !config.discord.enabled || !snowflake(&config.discord.guild_id) || !snowflake(&config.discord.channel_id)
+                || config.discord.allowed_role_ids.is_empty() || config.discord.allowed_role_ids.len() > 32
+                || config.discord.allowed_role_ids.iter().any(|id| !snowflake(id) || id == &config.discord.guild_id) {
+                return Err("Discord guild_id, channel_id and 1-32 allowed_role_ids are required (old user-ID config must be migrated via saspam setup)".into());
+            }
+            let unique: std::collections::HashSet<_> = config.discord.allowed_role_ids.iter().collect();
+            if unique.len() != config.discord.allowed_role_ids.len() {
+                return Err("duplicate Discord approval role IDs".into());
+            }
         }
         if config.ntfy.enabled && (!config.ntfy.server.starts_with("https://") || !valid_topic(&config.ntfy.topic)) {
             return Err("invalid ntfy HTTPS server or topic".into());
         }
-        if config.bark.enabled && (!config.bark.server.starts_with("https://") || config.bark.device_key.is_empty()) {
-            return Err("invalid Bark HTTPS server or device key".into());
+        if config.bark.enabled {
+            let keys = config.bark.keys();
+            if !config.bark.server.starts_with("https://") || keys.is_empty() || keys.len() > 8
+                || keys.iter().any(|key| key.len() > 256 || key.chars().any(char::is_whitespace)) {
+                return Err("invalid Bark HTTPS server or device keys (allow 1–8)".into());
+            }
         }
         Ok(config)
     }
@@ -93,6 +115,9 @@ impl State {
         Ok((request, rx))
     }
     async fn finish(&self, id: &str, decision: Decision, actor: &str, guild_id: &str, channel_id: &str, role_ids: &[String]) -> Result<Status, String> {
+        if self.config.mobile.required {
+            return Err("this coordinator requires iPhone and FIDO approval".into());
+        }
         // The Discord adapter checks the authenticated member's roles and channel
         // permissions from the interaction payload; the daemon independently
         // checks which guild/channel/role IDs are configured as approvers.
@@ -103,6 +128,9 @@ impl State {
             || !role_ids.iter().any(|r| self.config.discord.allowed_role_ids.contains(r)) {
             return Err("actor lacks an allowed Discord approval role".into());
         }
+        self.resolve(id, decision, actor).await
+    }
+    async fn resolve(&self, id: &str, decision: Decision, actor: &str) -> Result<Status, String> {
         let mut guard = self.entries.lock().await;
         let entry = guard.get_mut(id).ok_or_else(|| "unknown request".to_string())?;
         if entry.request.status != Status::Pending { return Err("request already resolved".into()); }
@@ -252,11 +280,25 @@ async fn send_push(
         }
         "bark" if config.bark.enabled => {
             let url = format!("{}/push", config.bark.server.trim_end_matches('/'));
-            let body = serde_json::json!({
-                "device_key": config.bark.device_key, "title": title,
-                "body": msg, "group": "SASPAM", "level": "timeSensitive",
-            });
-            http.post(url).json(&body).send().await.map_err(|_| "Bark request failed".to_string())?
+            let mut sends = tokio::task::JoinSet::new();
+            for key in config.bark.keys() {
+                let mut body = serde_json::json!({
+                    "device_key": key, "title": title,
+                    "body": msg, "group": "SASPAM", "level": "timeSensitive",
+                });
+                if config.mobile.required {
+                    body["url"] = serde_json::json!("disnana-saspam://inbox");
+                }
+                let request = http.post(&url).json(&body);
+                sends.spawn(async move {
+                    request.send().await.is_ok_and(|reply| reply.status().is_success())
+                });
+            }
+            let mut delivered = !sends.is_empty();
+            while let Some(response) = sends.join_next().await {
+                delivered &= matches!(response, Ok(true));
+            }
+            return if delivered { Ok(()) } else { Err("one or more Bark deliveries failed".into()) };
         }
         _ => return Err(format!("{provider} is disabled or not supported")),
     };
@@ -268,7 +310,14 @@ async fn notify(state: &State, r: &PendingRequest) {
     // This task is fire-and-forget; PAM approval never depends on push delivery.
     // Public providers are delivery-only and never receive bearer approval tokens.
     let conf = &state.config;
-    let (title, msg) = if conf.general.language == "en" {
+    let (title, msg) = if conf.mobile.required {
+        // The signed request details are fetched from the approval API.
+        if conf.general.language == "en" {
+            ("SASPAM SSH approval request".into(), "Open the SSH Approval app to review the request.".into())
+        } else {
+            ("SASPAM SSHログイン承認".into(), "SSH承認アプリを開いて接続内容を確認してください。".into())
+        }
+    } else if conf.general.language == "en" {
         ("SASPAM SSH approval request".to_string(),
          format!("SSH sign-in: {} on {} from {}. Approve in Discord within {} seconds. Request {}",
              r.user, r.server_name, r.remote_host, conf.general.timeout_seconds, r.request_id))
@@ -300,7 +349,7 @@ fn named_uid(name: &str) -> io::Result<u32> {
     // Called during startup, before the server begins accepting concurrent requests.
     let entry = unsafe { libc::getpwnam(c_name.as_ptr()) };
     if entry.is_null() {
-        return Err(io::Error::new(io::ErrorKind::NotFound, "dedicated saspam-bot user is missing"));
+        return Err(io::Error::new(io::ErrorKind::NotFound, format!("dedicated {name} user is missing")));
     }
     Ok(unsafe { (*entry).pw_uid })
 }
@@ -316,7 +365,7 @@ fn listen_secure(path: &Path, mode: u32, group_name: Option<&str>) -> io::Result
     if let Some(name) = group_name {
         let c_name = CString::new(name).expect("group name");
         let group = unsafe { libc::getgrnam(c_name.as_ptr()) };
-        if group.is_null() { return Err(io::Error::new(io::ErrorKind::NotFound, "saspam-bot group missing")); }
+        if group.is_null() { return Err(io::Error::new(io::ErrorKind::NotFound, format!("socket group {name} is missing"))); }
         let gid = unsafe { (*group).gr_gid };
         let c_path = CString::new(path.as_os_str().as_encoded_bytes()).expect("socket path");
         if unsafe { libc::chown(c_path.as_ptr(), 0, gid) } != 0 { return Err(io::Error::last_os_error()); }
@@ -339,21 +388,34 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         println!("DisnanaSASPAM config valid (language={})", config.general.language);
         return Ok(());
     }
-    let bot_uid = named_uid("saspam-bot")?;
+    let mobile_required = config.mobile.required;
+    let adapter = if mobile_required { "saspam-mobile" } else { "saspam-bot" };
+    let adapter_uid = named_uid(adapter)?;
+    let verifier_uid = if mobile_required {
+        let uid = named_uid("saspam-verify")?;
+        if uid == 0 || adapter_uid == 0 || uid == adapter_uid {
+            return Err("mobile gateway and verifier require distinct unprivileged users".into());
+        }
+        Some(uid)
+    } else {
+        None
+    };
     // A shared HTTP client avoids repeated TLS root-store and connection-pool setup.
-    let http = reqwest::Client::builder().timeout(Duration::from_secs(6)).build()?;
+    let http = reqwest::Client::builder().timeout(Duration::from_secs(6))
+        .redirect(reqwest::redirect::Policy::none()).build()?;
     let state = Arc::new(State { entries: Mutex::new(HashMap::new()), config, http });
     fs::create_dir_all("/run/saspam")?;
-    // Bot needs traverse rights on this directory; pam.sock stays root-only.
-    let group_name = CString::new("saspam-bot")?;
+    // Only the selected adapter needs traverse rights; PAM stays root-only.
+    let group_name = CString::new(adapter)?;
     let group = unsafe { libc::getgrnam(group_name.as_ptr()) };
-    if group.is_null() { return Err("saspam-bot group is missing".into()); }
+    if group.is_null() { return Err(format!("{adapter} group is missing").into()); }
     let gid = unsafe { (*group).gr_gid };
     let run_dir = CString::new("/run/saspam")?;
     if unsafe { libc::chown(run_dir.as_ptr(), 0, gid) } != 0 { return Err(io::Error::last_os_error().into()); }
     fs::set_permissions("/run/saspam", fs::Permissions::from_mode(0o750))?;
     let pam = listen_secure(Path::new(PAM_SOCKET), 0o600, None)?;
-    let bot = listen_secure(Path::new(BOT_SOCKET), 0o660, Some("saspam-bot"))?;
+    let adapter_socket = if mobile_required { mobile::SOCKET } else { BOT_SOCKET };
+    let adapter_listener = listen_secure(Path::new(adapter_socket), 0o660, Some(adapter))?;
     eprintln!("saspamd ready; PAM gate: sshd/account only; timeout={}s", state.config.general.timeout_seconds);
     loop {
         tokio::select! {
@@ -363,14 +425,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     tokio::spawn(handle_pam(stream, state.clone()));
                 } else { eprintln!("saspam rejected unprivileged PAM socket peer"); }
             }
-            result = bot.accept() => {
+            result = adapter_listener.accept() => {
                 let (stream, _) = result?;
-                // Filesystem permissions alone are not enough: reject unrelated
-                // accounts that were accidentally added to the bot group.
-                if matches!(peer_uid(&stream), Ok(uid) if uid == bot_uid || uid == 0) {
-                    tokio::spawn(handle_bot(stream, state.clone()));
+                // An accidentally added group member does not gain IPC access.
+                if matches!(peer_uid(&stream), Ok(uid) if uid == adapter_uid || uid == 0) {
+                    if let Some(verifier_uid) = verifier_uid {
+                        tokio::spawn(mobile::handle(stream, state.clone(), verifier_uid));
+                    } else {
+                        tokio::spawn(handle_bot(stream, state.clone()));
+                    }
                 } else {
-                    eprintln!("saspam rejected unauthorized Bot socket peer");
+                    eprintln!("saspam rejected unauthorized adapter socket peer");
                 }
             }
         }
@@ -389,6 +454,28 @@ mod tests {
             ..Config::default()
         } }
     }
+    #[test]
+    fn mobile_config_preserves_existing_discord_defaults_and_excludes_mixed_modes() {
+        let discord = r#"[discord]
+enabled = true
+guild_id = "111111111111111111"
+channel_id = "222222222222222222"
+allowed_role_ids = ["333333333333333333"]
+"#;
+        let legacy = Config::parse(discord).unwrap();
+        assert!(!legacy.mobile.required);
+        assert_eq!(legacy.mobile.approvers, 1);
+        let mobile = "[mobile]\nrequired = true\n";
+        assert_eq!(Config::parse(mobile).unwrap().mobile.approvers, 1);
+        let quorum = format!("{mobile}approvers = 2");
+        assert_eq!(Config::parse(&quorum).unwrap().mobile.approvers, 2);
+        assert!(Config::parse(&format!("{discord}{mobile}")).is_err());
+        assert!(Config::parse(&format!("{discord}[mobile]\napprovers = 2")).is_err());
+        for count in [0, 3] {
+            assert!(Config::parse(&format!("{mobile}approvers = {count}")).is_err());
+        }
+    }
+
     #[tokio::test]
     async fn approval_is_one_time_and_allowlisted() {
         let state=state();
@@ -404,6 +491,29 @@ mod tests {
         assert_eq!(state.finish(&r.request_id, Decision::Approve, "999999999999999999", guild, channel, &member_role).await.unwrap(), Status::Approved);
         assert_eq!(*rx.borrow(), Status::Approved);
         assert!(state.finish(&r.request_id, Decision::Deny, "999999999999999999", guild, channel, &member_role).await.is_err());
+    }
+    #[tokio::test]
+    async fn mobile_required_rejects_even_an_allowlisted_discord_approval() {
+        let mut state = state();
+        state.config.mobile.required = true;
+        let (request, receiver) = state.create("alice".into(), "sshd".into(), "192.0.2.1".into(), vec![]).await.unwrap();
+        let outcome = state.finish(&request.request_id, Decision::Approve, "999999999999999999",
+            "111111111111111111", "222222222222222222", &["444444444444444444".into()]).await;
+        assert!(outcome.is_err());
+        assert_eq!(*receiver.borrow(), Status::Pending);
+    }
+    #[tokio::test]
+    async fn concurrent_verified_mobile_responses_can_only_release_one_request_once() {
+        let mut state = state();
+        state.config.mobile.required = true;
+        let (request, receiver) = state.create("alice".into(), "sshd".into(), "192.0.2.1".into(), vec![]).await.unwrap();
+        let actor = "mobile:alice:745356a8-3832-4e52-857b-a81f1f3a16be";
+        let (first, second) = tokio::join!(
+            state.resolve(&request.request_id, Decision::Approve, actor),
+            state.resolve(&request.request_id, Decision::Approve, actor)
+        );
+        assert_ne!(first.is_ok(), second.is_ok());
+        assert_eq!(*receiver.borrow(), Status::Approved);
     }
     #[tokio::test]
     async fn max_concurrent_requests_are_bounded() {
@@ -459,6 +569,46 @@ mod tests {
         observer.await.unwrap();
     }
 
+    #[tokio::test]
+    async fn mobile_bark_fanout_is_generic_and_opens_only_the_inbox() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let observer = tokio::spawn(async move {
+            let mut recipients = std::collections::BTreeSet::new();
+            for _ in 0..2 {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let mut bytes = Vec::new();
+                let headers_end = loop {
+                    bytes.push(stream.read_u8().await.unwrap());
+                    if bytes.ends_with(b"\r\n\r\n") { break bytes.len(); }
+                };
+                let headers = std::str::from_utf8(&bytes).unwrap();
+                let length: usize = headers.lines().find_map(|line| {
+                    let (key, value) = line.split_once(':')?;
+                    key.eq_ignore_ascii_case("content-length").then(|| value.trim().parse().unwrap())
+                }).unwrap();
+                bytes.resize(headers_end + length, 0);
+                stream.read_exact(&mut bytes[headers_end..]).await.unwrap();
+                let body: serde_json::Value = serde_json::from_slice(&bytes[headers_end..]).unwrap();
+                assert_eq!(body["url"], "disnana-saspam://inbox");
+                let message = body["body"].as_str().unwrap();
+                assert!(!message.contains("private-user") && !message.contains("192.0.2.5"));
+                recipients.insert(body["device_key"].as_str().unwrap().to_owned());
+                stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await.unwrap();
+            }
+            recipients
+        });
+        let mut state = state();
+        state.config.mobile.required = true;
+        state.config.bark.enabled = true;
+        state.config.bark.server = format!("http://{address}");
+        state.config.bark.device_key = "one".into();
+        state.config.bark.device_keys = vec!["one".into(), "two".into()];
+        let (request, _) = state.create("private-user".into(), "sshd".into(), "192.0.2.5".into(), vec![]).await.unwrap();
+        time::timeout(Duration::from_secs(3), notify(&state, &request)).await.unwrap();
+        let recipients = observer.await.unwrap();
+        assert_eq!(recipients.into_iter().collect::<Vec<_>>(), ["one", "two"]);
+    }
     #[tokio::test]
     async fn disabled_push_provider_does_not_connect() {
         let config = Config::default();

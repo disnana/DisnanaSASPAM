@@ -1,0 +1,3 @@
+// Change these in Xcode or set them here before installing to a device.
+PRODUCT_BUNDLE_IDENTIFIER = com.example.DisnanaApproval
+// DEVELOPMENT_TEAM = YOUR_TEAM_ID

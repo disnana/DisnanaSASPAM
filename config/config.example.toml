@@ -22,3 +22,12 @@ topic = ""
 enabled = false
 server = "https://api.day.app"
 device_key = ""
+# Optional additional Bark recipients, one key per device.
+device_keys = []
+
+[mobile]
+# Experimental iPhone + WebAuthn approval. Both factors become mandatory
+# when enabled. Requires the separate local verifier and HTTPS adapter.
+required = false
+# Set to 2 for two separately enrolled approver identities.
+approvers = 1
