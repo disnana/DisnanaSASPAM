@@ -4,8 +4,8 @@ use std::{
     collections::BTreeMap, fs, io::{BufRead, BufReader, Read, Write},
     os::unix::net::UnixStream, path::Path, process::Command, time::Duration,
 };
-use saspam_protocol::{BotCommand, PamCommand, Reply, BOT_SOCKET, PAM_SOCKET, VERSION};
-use super::{interactive::{choose, initial_language, t}, ask, root, service_active, snowflake, parse_role_ids, write_private, PAM_FILE, MARKER, LAST_TEST};
+use saspam_protocol::{PamCommand, Reply, PAM_SOCKET, VERSION};
+use super::{interactive::{choose, initial_language, t}, ask, root, service_active, parse_role_ids, write_private, PAM_FILE, MARKER, LAST_TEST};
 
 const CFG: &str = "/etc/saspam/config.toml";
 const BOT_ENV: &str = "/etc/saspam/discord.env";
@@ -28,6 +28,9 @@ fn config_file() -> Result<toml::Value, String> {
     toml::from_str::<toml::Value>(&raw).map_err(|e| format!("invalid TOML: {e}"))
 }
 fn bot_env() -> Result<BTreeMap<String,String>,String> {
+    if super::mobile_required() && !Path::new(BOT_ENV).try_exists().map_err(|e| e.to_string())? {
+        return Ok(BTreeMap::new());
+    }
     let data = fs::read_to_string(BOT_ENV).map_err(|e| e.to_string())?;
     let mut map = BTreeMap::new();
     for line in data.lines() {
@@ -82,15 +85,16 @@ fn restart_force(service: &str) -> Result<(),String> {
     else { Err(format!("{service} could not restart; config will be rolled back")) }
 }
 fn has_pending_requests() -> Result<bool,String> {
-    let mut socket = UnixStream::connect(BOT_SOCKET).map_err(|e| format!("approval IPC unavailable: {e}"))?;
+    let mut socket = UnixStream::connect(PAM_SOCKET).map_err(|e| format!("approval IPC unavailable: {e}"))?;
     socket.set_read_timeout(Some(Duration::from_secs(3))).map_err(|e|e.to_string())?;
-    let body=serde_json::to_string(&BotCommand::List{version:VERSION}).map_err(|e|e.to_string())?;
+    let body=serde_json::to_string(&PamCommand::CheckIdle{version:VERSION}).map_err(|e|e.to_string())?;
     socket.write_all(format!("{body}\n").as_bytes()).map_err(|e|e.to_string())?;
     let mut line=String::new();
     BufReader::new(socket).read_line(&mut line).map_err(|e|e.to_string())?;
     let response:Reply=serde_json::from_str(&line).map_err(|e|e.to_string())?;
-    if !response.ok { return Err("unable to inspect pending approval requests".into()); }
-    Ok(response.requests.unwrap_or_default().iter().any(|r| r.status==saspam_protocol::Status::Pending))
+    if response.ok { return Ok(false); }
+    if response.error.as_deref() == Some("approval pending") { return Ok(true); }
+    Err("unable to inspect pending approval requests".into())
 }
 fn commit_configuration(cfg:&toml::Value, env:&BTreeMap<String,String>, ack:bool) -> Result<(),String> {
     root()?;
@@ -142,9 +146,72 @@ fn commit_configuration(cfg:&toml::Value, env:&BTreeMap<String,String>, ack:bool
     }
     Ok(())
 }
+fn approval_method(cfg: &toml::Value) -> &'static str {
+    if !get_bool(cfg, "mobile", "required") { return "discord"; }
+    if cfg["mobile"].get("approvers").and_then(|v| v.as_integer()) == Some(2) {
+        "iphone-2"
+    } else {
+        "iphone"
+    }
+}
+
+fn select_approval(cfg: &mut toml::Value, method: &str) -> Result<(), String> {
+    if !matches!(method, "discord" | "iphone" | "iphone-2") {
+        return Err("approval: discord | iphone | iphone-2".into());
+    }
+    let root = cfg.as_table_mut().ok_or("invalid config")?;
+    for section in ["discord", "mobile"] {
+        root.entry(section).or_insert_with(|| toml::Value::Table(Default::default()));
+    }
+    set_value(cfg, "discord", "enabled", (method == "discord").into())?;
+    set_value(cfg, "mobile", "required", (method != "discord").into())?;
+    set_value(cfg, "mobile", "approvers", toml::Value::Integer(if method == "iphone-2" { 2 } else { 1 }))
+}
+
+fn trial(cfg: &toml::Value, original: &str, enroll: bool, ack: bool) -> Result<(), String> {
+    let gated = fs::read_to_string(PAM_FILE).map_err(|e| e.to_string())?.contains("pam_saspam.so");
+    if gated && !ack { return Err("Keep a recovery console and pass --ack-interruption".into()); }
+    if gated && has_pending_requests()? {
+        return Err("Wait for pending approvals to finish".into());
+    }
+    let candidate = toml::to_string_pretty(cfg).map_err(|e| e.to_string())?;
+    let mut child = Command::new("/bin/bash")
+        .args(["-c", include_str!("switch-approval.sh"), "saspam-switch",
+               approval_method(cfg), if enroll { "enroll" } else { "test" }])
+        .stdin(std::process::Stdio::piped()).spawn().map_err(|e| e.to_string())?;
+    let write = {
+        let mut pipe = child.stdin.take().ok_or("missing configuration pipe")?;
+        pipe.write_all(original.as_bytes()).and_then(|_| pipe.write_all(b"\0"))
+            .and_then(|_| pipe.write_all(candidate.as_bytes()))
+    };
+    let status = child.wait().map_err(|e| e.to_string())?;
+    write.map_err(|e| e.to_string())?;
+    if !status.success() { return Err("Change not confirmed. Check saspam doctor from your recovery console.".into()); }
+    Ok(())
+}
+
 fn config_change(name:&str, values:&[String], ack:bool) -> Result<(),String> {
     root()?;
-    let mut cfg=config_file()?;
+    let original = fs::read_to_string(CFG).map_err(|e| e.to_string())?;
+    let mut cfg: toml::Value = toml::from_str(&original).map_err(|e| format!("invalid config: {e}"))?;
+    if name == "approval" {
+        let method = values.first().ok_or("approval method required")?;
+        if !values.iter().any(|v| v == "--ack-recovery") ||
+            values.iter().skip(1).any(|v| !matches!(v.as_str(), "--ack-recovery" | "--enroll")) {
+            return Err("Use --ack-recovery after verifying independent console access".into());
+        }
+        if approval_method(&cfg) == method { return Ok(()); }
+        select_approval(&mut cfg, method)?;
+        return trial(&cfg, &original, values.iter().any(|v| v == "--enroll"), ack);
+    }
+    let mobile = get_bool(&cfg, "mobile", "required");
+    if mobile && matches!(name, "roles" | "mentions" | "auth-methods") {
+        return Err("Discord-only setting".into());
+    }
+    if mobile && matches!(name, "ntfy" | "bark") {
+        cfg.as_table_mut().ok_or("Invalid config")?.entry(name)
+            .or_insert_with(|| toml::Value::Table(Default::default()));
+    }
     let mut env=bot_env()?;
     match name {
         "language" => {
@@ -215,6 +282,7 @@ fn config_change(name:&str, values:&[String], ack:bool) -> Result<(),String> {
         }
         _ => return Err("unknown setting. Try language, mentions, auth-methods, ntfy, bark, timeout, server, roles".into()),
     }
+    if mobile { return trial(&cfg, &original, false, ack); }
     commit_configuration(&cfg,&env,ack)
 }
 pub fn config_command(args:&[String]) -> Result<(),String> {
@@ -224,6 +292,7 @@ pub fn config_command(args:&[String]) -> Result<(),String> {
             root()?;
             let cfg=config_file()?;
             let env=bot_env()?;
+            println!("SSH approval: {}", approval_method(&cfg));
             println!("Language: {}",get_str(&cfg,"general","language"));
             println!("Server: {}",get_str(&cfg,"general","server_name"));
             println!("Approval timeout: {} seconds",cfg.get("general").and_then(|v|v.get("timeout_seconds")).and_then(|v|v.as_integer()).unwrap_or(60));
@@ -265,6 +334,7 @@ pub fn config_menu() -> Result<(),String> {
             t(&lang,"サーバー名の変更","Change server name").to_owned(),
             t(&lang,"設定の詳細表示","Show current settings").to_owned(),
             format!("{}: {}",t(&lang,"認証方式の表示（危険な実験）","Auth method display (experimental risk)"),auth_mode),
+            format!("{}: {}", t(&lang,"SSHの承認方法","SSH approval method"), approval_method(&cfg)),
             t(&lang,"戻る","Back").to_owned(),
         ];
         let Some(choice)=choose(t(&lang,"設定メニュー（項目ごとに保存）","Settings (save each change)"),&entries,selected,&lang)? else{return Ok(());};
@@ -334,7 +404,22 @@ pub fn config_menu() -> Result<(),String> {
                     args.extend(["auth-methods".into(),"off".into()]);
                 }
             }
-            11 => return Ok(()),
+            11 => {
+                let choices = vec!["Discord".into(), "iPhone + YubiKey".into(),
+                    t(&lang,"iPhone + YubiKey（2人承認）","iPhone + YubiKey (two approvers)").into()];
+                let methods = ["discord", "iphone", "iphone-2"];
+                let current = methods.iter().position(|v| *v == approval_method(&cfg)).unwrap_or(0);
+                let Some(i) = choose(t(&lang,"SSHの承認方法","SSH approval method"), &choices, current, &lang)? else { continue };
+                if i == current { continue; }
+                if !super::ask_yes(t(&lang, "復旧コンソールを確保し、承認方法を変更してテストしますか？ (yes/no)",
+                                      "Recovery console ready? Switch and test approval now? (yes/no)"))? { continue; }
+                args.extend(["approval".into(), methods[i].into(), "--ack-recovery".into()]);
+                if i != 0 && super::ask_yes(t(&lang, "新しい端末の登録時間が必要ですか？ (yes/no)",
+                                               "Pause for new device enrollment? (yes/no)"))? {
+                    args.push("--enroll".into());
+                }
+            }
+            12 => return Ok(()),
             _ => return Ok(()),
         }
         // Changing settings while SSH PAM is active can reject pending sessions
@@ -375,6 +460,32 @@ pub fn notify_command(args:&[String]) -> Result<(),String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn approval_round_trip_preserves_discord_and_notification_values() {
+        let mut cfg: toml::Value = toml::from_str(r#"
+[discord]
+enabled = true
+guild_id = "111111111111111111"
+allowed_role_ids = ["333333333333333333"]
+[bark]
+device_keys = ["one", "two"]
+[general]
+timeout_seconds = 120
+"#).unwrap();
+        let original = cfg.clone();
+        for method in ["iphone", "iphone-2", "discord"] {
+            select_approval(&mut cfg, method).unwrap();
+            assert_eq!(approval_method(&cfg), method);
+            assert_eq!(get_bool(&cfg, "discord", "enabled"), method == "discord");
+            assert_eq!(cfg["general"], original["general"]);
+            assert_eq!(cfg["bark"], original["bark"]);
+        }
+        assert_eq!(cfg["discord"], original["discord"]);
+        let before = cfg.clone();
+        assert!(select_approval(&mut cfg, "unknown").is_err());
+        assert_eq!(cfg, before);
+    }
+
     #[test]
     fn topic_validation() {
         assert!(valid_topic("secure_ssh_abcdefghijklmnopqrst"));

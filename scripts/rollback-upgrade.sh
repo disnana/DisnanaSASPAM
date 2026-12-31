@@ -23,9 +23,19 @@ BACKUP="$TX/backup"
 for file in saspam saspamd pam_saspam.so bot.py requirements.txt saspamd.service saspam-discord.service; do
   [[ -f "$BACKUP/$file" && ! -L "$BACKUP/$file" ]] || { echo "backup missing: $file" >&2; exit 1; }
 done
-[[ -d "$BACKUP/venv" && -f "$BACKUP/config.toml" && -f "$BACKUP/discord.env" ]] || {
+[[ -d "$BACKUP/venv" && -f "$BACKUP/config.toml" && ( -f "$BACKUP/discord.env" || -f "$BACKUP/no-discord-env" ) ]] || {
   echo 'backup missing venv or configuration' >&2; exit 1;
 }
+if [[ $mode == --manual ]]; then
+  method() {
+    local result
+    result=$(/usr/local/bin/saspamd --check-config --config "$1") || return 1
+    if grep -qx approval=mobile-v1 <<<"$result"; then echo mobile; else echo discord; fi
+  }
+  live=$(method /etc/saspam/config.toml)
+  saved=$(method "$BACKUP/config.toml")
+  [[ $live == "$saved" ]] || { echo 'Switch and test the previous approval method first.' >&2; exit 1; }
+fi
 printf 'rolling-back\n' > "$TX/state"
 # Keep the watchdog service resumable if this rollback process is interrupted.
 systemctl stop saspam-discord.service saspamd.service 2>/dev/null || :
@@ -45,7 +55,9 @@ if [[ -d /opt/saspam/venv ]]; then
 fi
 cp -a "$BACKUP/venv" /opt/saspam/venv
 install -m 0600 "$BACKUP/config.toml" /etc/saspam/config.toml
-install -m 0600 "$BACKUP/discord.env" /etc/saspam/discord.env
+if [[ -f "$BACKUP/discord.env" ]]; then
+  install -m 0600 "$BACKUP/discord.env" /etc/saspam/discord.env
+fi
 if [[ -f "$BACKUP/installed-version" ]]; then
   install -m 0600 "$BACKUP/installed-version" /var/lib/saspam/installed-version
 else

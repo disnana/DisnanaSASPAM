@@ -2,6 +2,27 @@
 
 Ubuntu上のOpenSSHと、iOS 17以降の実機iPhoneが対象です。Face IDまたはTouch ID、端末のパスコード、FIDO2 PINに対応したYubiKeyを用意します。検証中はUbuntuの管理コンソールと既存のSSH接続を維持してください。
 
+## 既存のDiscord環境から更新する場合
+
+既存のPAM設定とDiscord承認を維持して、先に本体だけを更新します。この機能を含む正式なタグが公開されてから使用してください。開発ビルドの上書きインストールは更新手順には含みません。
+
+1. 管理コンソールと現在のSSH接続を確保します。`sudo saspam doctor`、`sudo saspam test` で現在の承認経路を確認します。
+2. `sudo saspam update --version TAG --dry-run` の後に `sudo saspam update --version TAG` を実行します。TAG は公開済みの対象バージョンに置き換えます。更新時は既存のDiscordでテストします。更新だけでは承認方法は変わりません。
+3. 同じリリースから `mobile-approval-TAG.tar.gz` と `SHA256SUMS` を取得します。専用の空ディレクトリで対象ファイルのSHA-256を照合し、展開して `sudo bash scripts/install-mobile-from-build.sh` を実行します。追加コンポーネントは本体とは別に管理され、本体の更新やロールバックで自動更新されません。
+4. 下記の `mobile.env` とHTTPSを設定し、SideStoreでアプリをインストールします。**既存環境では下記の初期設定用config.tomlの書き換え、サービスの手動切替、PAMの再有効化は不要です。**
+5. 保守時間帯に `sudo saspam config` の「SSHの承認方法」を選択します。初回登録では別の管理コンソールを用意し、登録待機を選びます。切替中は新しいSSH接続が拒否されることがあります。既存セッションは維持してください。
+
+```sh
+sudo saspam config show
+sudo saspam config set approval iphone --enroll --ack-recovery --ack-interruption
+# 追加の承認者を事前登録・有効化してから2人承認へ
+sudo saspam config set approval iphone-2 --ack-recovery --ack-interruption
+# Discordへ戻す場合
+sudo saspam config set approval discord --ack-recovery --ack-interruption
+```
+
+各コマンドは別々の操作です。登録待機中は別の管理コンソールで後述の invite と activate を行い、6分以内に元の端末へ `test` と入力します。テスト対象は sudo を実行したユーザーです。テストに成功すると保存されます。失敗時は旧設定とサービス状態の復元を試みます。端末が切断された場合に備えて10分のsystemdタイマーも作成します。再起動をまたぐ復旧は保証されません。復旧時は表示されたバックアップと `sudo saspam doctor` で確認します。手動で旧バージョンに戻す前には、旧版が対応する承認方式に戻してテストしてください。
+
 ## 1. 承認サーバーを設定する
 
 PAM保護が無効な検証用Ubuntuで、ホストごとに実行します。

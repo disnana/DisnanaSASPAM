@@ -11,6 +11,7 @@ pub const BOT_SOCKET: &str = "/run/saspam/bot.sock";
 pub enum PamCommand {
     Authorize { version: u8, user: String, service: String, remote_host: String, #[serde(default)] auth_methods: Vec<AuthMethod> },
     Probe { version: u8 },
+    CheckIdle { version: u8 },
     NotificationTest { version: u8, provider: String },
 }
 

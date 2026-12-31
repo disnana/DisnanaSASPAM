@@ -193,6 +193,10 @@ async fn handle_pam(mut stream: UnixStream, state: Arc<State>) {
     };
     let reply = match cmd {
         PamCommand::Probe { version } if version == VERSION => Reply::ok(),
+        PamCommand::CheckIdle { version } if version == VERSION => {
+            if state.list_pending().await.is_empty() { Reply::ok() }
+            else { Reply::denied("approval pending") }
+        }
         PamCommand::NotificationTest { version, provider } if version == VERSION => {
             let title = if state.config.general.language == "en" { "SASPAM notification test" } else { "SASPAM 通知テスト" };
             let msg = if state.config.general.language == "en" {
@@ -386,6 +390,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if args.iter().any(|arg| arg == "--check-config") {
         // Configuration-only validation; no sockets or background services started.
         println!("DisnanaSASPAM config valid (language={})", config.general.language);
+        if config.mobile.required { println!("approval=mobile-v1"); }
         return Ok(());
     }
     let mobile_required = config.mobile.required;
