@@ -1,4 +1,6 @@
-# 更新・ダウングレード・自動復旧（v1.0.0）
+# 更新・ダウングレード・自動復旧（v1.1.0-beta.1）
+
+> **v1.1.0-beta.1** は検証用です。安定版は v1.0.0 です。v1.0.0 の更新メニューにはこのベータは表示されません。更新はこのタグのソースを展開し、その直下で更新スクリプトを実行してください。[GitHub Release](https://github.com/disnana/DisnanaSASPAM/releases/tag/v1.1.0-beta.1)
 
 **日本語** | [English](en/updates.md) · [ドキュメント一覧](README.md) · [README](../README.md)
 
@@ -9,18 +11,18 @@ DisnanaSASPAMの更新処理は **SSHのPAM保護を解除しない** ことを�
 - Ubuntu 22.04 / 24.04（amd64 / arm64）およびsystemd
 - 復旧用の既存SSHセッションと、クラウドのコンソール・シリアルコンソール
 - `sudo saspam doctor` と `sudo saspam test` で正常性を確認できること
-- v1.0.0も独立したセキュリティ監査は未完了で、本番SSHへの導入は推奨しません。まず使い捨てUbuntu VMで更新と復旧を検証
+- v1.1.0-beta.1も独立したセキュリティ監査は未完了で、本番SSHへの導入は推奨しません。まず使い捨てUbuntu VMで更新と復旧を検証
 
 ## コマンド
 
-alpha.4以降の、v1.0.0より古い版から更新する例です。alpha.3以前は下記の別手順を使ってください
+alpha.4以降の、v1.1.0-beta.1より古い版から更新する例です。alpha.3以前は下記の別手順を使ってください
 
 ```bash
-sudo saspam update --version v1.0.0 --dry-run
-sudo saspam update --version v1.0.0
+sudo bash scripts/update.sh --version v1.1.0-beta.1 --dry-run
+sudo bash scripts/update.sh --version v1.1.0-beta.1
 ```
 
-現在のバージョンと同じ版を再配置する場合は `--allow-reinstall` が必要です。同じ版の事前検証も `sudo saspam update --version v1.0.0 --allow-reinstall --dry-run` と指定します。`--rollback`は前回確定した更新のバックアップへ戻す操作で、初回インストールの取り消しではありません。`--skip-approval-test` はSSHのPAM保護が **無効なときに限って** 利用できます
+現在のバージョンと同じ版を再配置する場合は `--allow-reinstall` が必要です。同じ版の事前検証も `sudo bash scripts/update.sh --version v1.1.0-beta.1 --allow-reinstall --dry-run` と指定します。`--rollback`は前回確定した更新のバックアップへ戻す操作で、初回インストールの取り消しではありません。`--skip-approval-test` はSSHのPAM保護が **無効なときに限って** 利用できます
 
 旧版へ変更する場合だけ、互換性を確認した対象タグと`--allow-downgrade`を明示します。Alpha版への変更は通常の更新手順ではありません。現在の設定や更新・復旧プロトコルに対応しない版を強制導入しないでください
 
@@ -46,12 +48,12 @@ alpha.3以前には更新・復旧コマンドがありません。以下はそ�
 
 1. 復旧用コンソールと既存の管理SSHセッションを維持し、設定を秘密情報として安全にバックアップ
 2. `sudo saspam disable`後に`sudo saspam status`で解除を確認。この間はSASPAMの追加承認がないため、移行中の接続を管理できる環境で実施
-3. [導入ガイド](installation.md)の`--version v1.0.0`を指定したインストーラーを実行
+3. [導入ガイド](installation.md)の`--version v1.1.0-beta.1`を指定したインストーラーを実行
 4. **すべての旧版移行で`sudo saspam setup`を実行**し、設定を確認・保存してデーモンとBotを再起動。インストーラーだけでは稼働中の旧プロセスを再起動しません。alpha.1の旧ユーザーID設定は互換性がないため、ロールID方式へ置き換え
 5. `sudo saspam doctor`、実際のDiscord承認を伴う`sudo saspam test`を通過させてから、`sudo saspam enable --ack-recovery --ack-tested`で再有効化
 6. 元の管理セッションを閉じず、別SSH接続で承認・拒否・期限切れを確認
 
-alpha.4からは上記の`--version v1.0.0`による更新を使用します。alpha.5を中間版として導入する必要はありませんが、対象版と設定の事前検証は必要です
+alpha.4からは上記の`--version v1.1.0-beta.1`による更新を使用します。alpha.5を中間版として導入する必要はありませんが、対象版と設定の事前検証は必要です
 
 ## SSH新規接続の一時遮断について
 
@@ -76,4 +78,4 @@ sudo saspam update --list
 sudo saspam update --latest
 ```
 
-通常は公開Releaseを新しい順に提示し、現在の版との差（新しい・同じ・古い）を表示します。対象アーキテクチャの配布アーカイブとSHA256SUMSが存在するものだけ候補にします。**`--latest`は試験版も含めます**。インストーラーの版省略（最新の正式Release）とは異なります。v1.0.0へ固定するには`--version v1.0.0`を使ってください。旧版の選択には明示的な許可が必要です
+通常は公開Releaseを新しい順に提示し、現在の版との差（新しい・同じ・古い）を表示します。対象アーキテクチャの配布アーカイブとSHA256SUMSが存在するものだけ候補にします。**`--latest`は試験版も含めます**。インストーラーの版省略（最新の正式Release）とは異なります。v1.1.0-beta.1へ固定するには`--version v1.1.0-beta.1`を使ってください。旧版の選択には明示的な許可が必要です

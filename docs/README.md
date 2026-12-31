@@ -1,5 +1,7 @@
 # DisnanaSASPAM ドキュメント / Documentation
 
+> **v1.1.0-beta.1** は検証用です。安定版は v1.0.0 です。v1.0.0 の更新メニューにはこのベータは表示されません。更新はこのタグのソースを展開し、その直下で更新スクリプトを実行してください。[GitHub Release](https://github.com/disnana/DisnanaSASPAM/releases/tag/v1.1.0-beta.1)
+
 [**日本語**](../README.md) | [**English**](../README.en.md)
 
 **Current release / 現行正式版:** `v1.0.0`. Not independently security audited and not recommended for production SSH servers / 独立監査は未完了で、本番SSHサーバーへの導入は推奨しません。正式版という区分は本番運用の安全性を保証しません。
