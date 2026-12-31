@@ -51,6 +51,12 @@ fn serialize_env(values: &BTreeMap<String,String>) -> Result<String,String> {
     }
     Ok(out)
 }
+fn bark_count(cfg: &toml::Value) -> usize {
+    cfg.get("bark").and_then(|v| v.get("device_keys")).and_then(|v| v.as_array())
+        .into_iter().flatten().filter_map(|v| v.as_str())
+        .chain([get_str(cfg, "bark", "device_key")]).filter(|key| !key.is_empty())
+        .collect::<std::collections::BTreeSet<_>>().len()
+}
 fn get_str<'a>(cfg: &'a toml::Value, section: &str, key: &str) -> &'a str {
     cfg.get(section).and_then(|s| s.get(key)).and_then(|v| v.as_str()).unwrap_or("")
 }
@@ -300,7 +306,8 @@ pub fn config_command(args:&[String]) -> Result<(),String> {
             println!("Auth method display: {}",auth_method_mode());
             println!("Allowed roles: {}",env.get("DISCORD_APPROVAL_ROLE_IDS").map(String::as_str).unwrap_or("(not configured)"));
             println!("ntfy enabled: {} (topic: {})",get_bool(&cfg,"ntfy","enabled"),get_str(&cfg,"ntfy","topic"));
-            println!("Bark enabled: {} (key: {})",get_bool(&cfg,"bark","enabled"),if get_str(&cfg,"bark","device_key").is_empty() { "not configured" } else { "******" });
+            println!("Bark enabled: {} (devices: {}, mobile connection details: {})",
+                get_bool(&cfg,"bark","enabled"), bark_count(&cfg), get_bool(&cfg,"bark","include_connection"));
             Ok(())
         }
         "set" if args.len()>=3 => {
@@ -361,7 +368,7 @@ pub fn config_menu() -> Result<(),String> {
                 }
             }
             3 => {
-                if !bark && get_str(&cfg,"bark","device_key").is_empty() {
+                if !bark && bark_count(&cfg) == 0 {
                     args.extend(["bark".into(),"key".into()]);
                     println!("{}",t(&lang,"先にデバイスキーを設定します。次にBark通知をオンにしてください","Configure the Bark device key first, then enable notifications."));
                 } else {
@@ -468,7 +475,8 @@ enabled = true
 guild_id = "111111111111111111"
 allowed_role_ids = ["333333333333333333"]
 [bark]
-device_keys = ["one", "two"]
+device_keys = ["one", "two", "one"]
+include_connection = true
 [general]
 timeout_seconds = 120
 "#).unwrap();
@@ -479,6 +487,7 @@ timeout_seconds = 120
             assert_eq!(get_bool(&cfg, "discord", "enabled"), method == "discord");
             assert_eq!(cfg["general"], original["general"]);
             assert_eq!(cfg["bark"], original["bark"]);
+            assert_eq!(bark_count(&cfg), 2);
         }
         assert_eq!(cfg["discord"], original["discord"]);
         let before = cfg.clone();

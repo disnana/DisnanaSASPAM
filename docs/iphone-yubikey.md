@@ -7,7 +7,7 @@ Ubuntu上のOpenSSHと、iOS 17以降の実機iPhoneが対象です。Face IDま
 既存のPAM設定とDiscord承認を維持して、先に本体だけを更新します。この機能を含む正式なタグが公開されてから使用してください。開発ビルドの上書きインストールは更新手順には含みません。
 
 1. 管理コンソールと現在のSSH接続を確保します。`sudo saspam doctor`、`sudo saspam test` で現在の承認経路を確認します。
-2. `sudo saspam update --version TAG --dry-run` の後に `sudo saspam update --version TAG` を実行します。TAG は公開済みの対象バージョンに置き換えます。更新時は既存のDiscordでテストします。更新だけでは承認方法は変わりません。
+2. **v1.1.0-beta.1 限定** では既存の安定版が誤って自動更新しないようファイル名を分けています。v1.0.0からはタグのソース内で `sudo bash scripts/update.sh --version v1.1.0-beta.1 --dry-run` を実行し、成功後に同じコマンドから `--dry-run` を外して実行します。以降の通常版では `sudo saspam update --version TAG --dry-run` の後に `sudo saspam update --version TAG` を実行します。TAG は公開済みの対象バージョンに置き換えます。更新時は既存のDiscordでテストします。更新だけでは承認方法は変わりません。
 3. 同じリリースから `mobile-approval-TAG.tar.gz` と `SHA256SUMS` を取得します。専用の空ディレクトリで対象ファイルのSHA-256を照合し、展開して `sudo bash scripts/install-mobile-from-build.sh` を実行します。追加コンポーネントは本体とは別に管理され、本体の更新やロールバックで自動更新されません。
 4. 下記の `mobile.env` とHTTPSを設定し、SideStoreでアプリをインストールします。**既存環境では下記の初期設定用config.tomlの書き換え、サービスの手動切替、PAMの再有効化は不要です。**
 5. 保守時間帯に `sudo saspam config` の「SSHの承認方法」を選択します。初回登録では別の管理コンソールを用意し、登録待機を選びます。切替中は新しいSSH接続が拒否されることがあります。既存セッションは維持してください。

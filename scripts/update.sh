@@ -86,6 +86,8 @@ for program in curl tar sha256sum python3 systemd-run systemctl timeout; do
   command -v "$program" >/dev/null || { echo "Missing dependency: $program" >&2; exit 1; }
 done
 ASSET="saspam-$TAG-linux-$ARCH.tar.gz"
+# Keep this opt-in beta out of v1.0.0's automatic updater.
+if [[ "$TAG" == v1.1.0-beta.1 ]]; then ASSET="saspam-beta-$TAG-linux-$ARCH.tar.gz"; fi
 BASE="https://github.com/disnana/DisnanaSASPAM/releases/download/$TAG"
 TX=$(mktemp -d /var/lib/saspam/transactions/tx-XXXXXXXX)
 id=$(basename "$TX")

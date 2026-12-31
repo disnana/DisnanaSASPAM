@@ -68,7 +68,8 @@ fn releases_from_json(data:&str,arch:&str)->Result<Vec<Release>,String> {
         let Some(tag)=item.get("tag_name").and_then(Value::as_str) else {continue;};
         let Some(version)=parse_version(tag) else {continue;};
         let Some(assets)=item.get("assets").and_then(Value::as_array) else {continue;};
-        let required=format!("saspam-{tag}-linux-{arch}.tar.gz");
+        let prefix = if tag == "v1.1.0-beta.1" { "saspam-beta" } else { "saspam" };
+        let required=format!("{prefix}-{tag}-linux-{arch}.tar.gz");
         let mut archive=false;
         let mut checksums=false;
         for asset in assets {
@@ -229,6 +230,13 @@ mod tests{
         assert_eq!(candidates.len(),2);
         assert_eq!(candidates[0].tag,"v0.1.0-alpha.10");
         assert_eq!(candidates[1].tag,"v0.1.0-alpha.4");
+    }
+    #[test]
+    fn beta_requires_opt_in_bundle_name() {
+        let mut beta = asset("v1.1.0-beta.1");
+        assert!(releases_from_json(&serde_json::json!([beta]).to_string(),"amd64").is_err());
+        beta["assets"][0]["name"] = "saspam-beta-v1.1.0-beta.1-linux-amd64.tar.gz".into();
+        assert_eq!(releases_from_json(&serde_json::json!([beta]).to_string(),"amd64").unwrap()[0].tag, "v1.1.0-beta.1");
     }
     #[test]
     fn no_usable_release_is_a_hard_error(){
