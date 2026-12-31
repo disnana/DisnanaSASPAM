@@ -1,0 +1,46 @@
+name: Restore beta 1 checksums and updater compatibility
+on:
+  push:
+    branches: [fix/beta1-updater-assets]
+    paths: [.github/workflows/beta1-assets.yml]
+permissions:
+  contents: write
+jobs:
+  restore:
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: disnana/DisnanaSASPAM
+      TAG: v1.1.0-beta.1
+    steps:
+      - name: Publish verified checksums and identical updater archives
+        run: |
+          set -euo pipefail
+          gh release download "$TAG" -p 'saspam-beta-*.tar.gz' -p 'DisnanaApproval.ipa' -p 'mobile-approval-*.tar.gz' -p 'ssh_auth_events-*.py'
+          for arch in amd64 arm64; do
+            cp "saspam-beta-$TAG-linux-$arch.tar.gz" "saspam-$TAG-linux-$arch.tar.gz"
+          done
+          cat > SHA256SUMS <<'SUMS'
+          d355f28fc9213dd37a063237297fed86de71af46a6e7f257943a1ecefddaa5d1  DisnanaApproval.ipa
+          a2ba0b2f8a2b53d6359fe2f3e108a0626cb92ca4443060da45d8977cd2bc1317  saspam-beta-v1.1.0-beta.1-linux-amd64.tar.gz
+          4ebf588a02433d99c4002d4b821bc4728b620676af33a1e16c2430c30d7bd103  saspam-beta-v1.1.0-beta.1-linux-arm64.tar.gz
+          1ee8d13156259a0d6bd75bd7c78277b721ea246fb0b9fe962a5e7e50f4396e06  ssh_auth_events-v1.1.0-beta.1.py
+          8f6687d99f547ac6029ac2d523ac67243a40eb6ca5ab71240e5965db8db7ccb3  mobile-approval-v1.1.0-beta.1.tar.gz
+          a2ba0b2f8a2b53d6359fe2f3e108a0626cb92ca4443060da45d8977cd2bc1317  saspam-v1.1.0-beta.1-linux-amd64.tar.gz
+          4ebf588a02433d99c4002d4b821bc4728b620676af33a1e16c2430c30d7bd103  saspam-v1.1.0-beta.1-linux-arm64.tar.gz
+          SUMS
+          sha256sum -c SHA256SUMS
+          gh release upload "$TAG" SHA256SUMS
+          gh release upload "$TAG" saspam-v1.1.0-beta.1-linux-*.tar.gz
+      - name: Confirm published v1.0.0 CLI lists beta
+        run: |
+          mkdir stable
+          cd stable
+          gh release download v1.0.0 -p SHA256SUMS -p saspam-v1.0.0-linux-amd64.tar.gz
+          grep 'linux-amd64.tar.gz$' SHA256SUMS | sha256sum -c -
+          tar -xzf saspam-v1.0.0-linux-amd64.tar.gz saspam
+          for i in {1..8}; do
+            if sudo ./saspam update --list | tee listing && grep -F "$TAG" listing; then exit 0; fi
+            sleep 10
+          done
+          exit 1
