@@ -26,6 +26,10 @@ jobs:
         with:
           ref: ${{ inputs.release_tag && format('refs/tags/{0}', inputs.release_tag) || github.sha }}
           persist-credentials: false
+      - name: Verify notification routing
+        run: |
+          swiftc ios/DisnanaApproval/ApprovalLink.swift ios/ApprovalLinkTests.swift -o "$RUNNER_TEMP/check-links"
+          "$RUNNER_TEMP/check-links"
       - name: Build unsigned iPhone app for personal re-signing
         run: |
           bash ios/build-unsigned-ipa.sh

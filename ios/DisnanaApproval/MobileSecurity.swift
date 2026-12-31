@@ -80,7 +80,7 @@ struct Invitation: Decodable {
 
 #endif
 
-struct Enrollment: Codable, Sendable, Identifiable {
+struct Enrollment: Hashable, Codable, Sendable, Identifiable {
     let origin: String
     let pairID: String
     let token: String

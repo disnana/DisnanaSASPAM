@@ -84,12 +84,12 @@ PAMを通す接続には、各Ubuntuの通常のOpenSSHを使います。Tailsca
 
 1. 各自がGitHub ReleasesからIPAをダウンロードし、自分のApple Accountで設定したSideStoreなどで署名してインストールします。MacとXcodeがある場合は `ios/DisnanaApproval.xcodeproj` を開き、Personal Teamで直接Runする方法もあります。
 2. SideStoreで入れる・更新する間はSideStore用のVPNに接続します。作業が終わったらTailscaleに切り替えてから、SSH承認アプリを開きます。無料署名は7日で失効するので、期限前にSideStoreで更新します。
-3. 管理者からホストごとの招待JSONを受け取り、アプリの「サーバー」タブで「サーバーを追加」を選んで貼り付けます。iPhoneでFace IDなどを済ませ、iOSの認証ブラウザでYubiKeyを使います。キーの確認後に「SSH承認アプリに戻る」を押します。
+3. アプリの「サーバー」タブで「サーバーを追加」を選び、管理者の招待QRコードを読むか、同じiPhoneでコピーした招待JSONを「ペースト」で読み込みます。登録先のホスト名を確認してから登録します。iPhoneでFace IDなどを済ませ、iOSの認証ブラウザでYubiKeyを使います。キーの確認後に「SSH承認アプリに戻る」を押します。
 4. 管理者は実機に表示された登録IDと照合コード全体を確認し、登録を有効化します。別のサーバーでもこの手順を繰り返します。
 
 更新で使うチームとアプリIDは維持します。署名方式やチームを変えて端末鍵を使えなくなった場合は、旧登録を失効させて再登録します。YubiKeyは対象ホストのHTTPSページでWebAuthnを実行するため、アプリにAssociated DomainsやNFC読み取りの追加権限は不要です。 [SideStoreのVPN設定](https://docs.sidestore.io/docs/installation/prerequisites) · [Tailscaleと他のVPN](https://tailscale.com/docs/reference/faq/other-vpns) · [AppleのPersonal Team](https://developer.apple.com/help/account/basics/about-your-developer-account/)
 
-管理側では対象のUbuntu上で実行します。`invite` の引数は承認者ラベルと、許可するSSHユーザー名です。招待は10分間・一度限りで、同じ期限内に照合と有効化を行います。
+管理側では対象のUbuntu上で実行します。QR表示にはモバイルサービスの更新が必要です。下の例の `invite alice ubuntu` を `invite --qr alice ubuntu` に変更すると端末上にQRコードを表示します。明るい背景の端末では色を反転するか暗いテーマで表示してください。QRとJSONには同じ一回限りの招待情報が含まれます。画面共有、端末ログ、クリップボードの扱いに注意してください。`invite` の引数は承認者ラベルと、許可するSSHユーザー名です。招待は10分間・一度限りで、同じ期限内に照合と有効化を行います。
 
 ```sh
 sudo -u saspam-verify /opt/saspam/mobile-venv/bin/python \
@@ -107,16 +107,18 @@ sudo -u saspam-verify /opt/saspam/mobile-venv/bin/python \
 
 ## 通知
 
-「通知」タブから「通知を許可」を選ぶと、アプリを開いている間は8秒おきに新しい要求を確認し、iOSのローカル通知を表示します。個人署名版で、ロック中やアプリを閉じた状態でも受け取る場合はBarkを使います。Bark通知をタップすると、承認アプリの一覧を開きます。
+「通知」タブから「通知を許可」を選ぶと、アプリを開いている間は8秒おきに新しい要求を確認し、iOSのローカル通知を表示します。個人署名版で、ロック中やアプリを閉じた状態でも受け取る場合はBarkを使います。新しいサーバーとアプリの両方を導入すると、Bark通知もアプリ内の通知も、タップした要求の詳細を開きます。ローカル通知には接続元IP、ログイン先ユーザー、サーバー名を表示します。
 
 ```toml
 [bark]
 enabled = true
 server = "https://api.day.app"
 device_keys = ["最初のiPhoneのBarkキー", "予備または別の承認者のBarkキー"]
+# true にすると接続元IP・SSHユーザー・サーバー名がBarkにも送信されます
+include_connection = false
 ```
 
-従来の `device_key` も併用でき、重複を除いて最大8件に送信します。通知本文は「承認要求あり」の案内のみで、リンク先は一覧です。接続情報の取得と承認は、アプリでサーバーに接続してから行います。APNsをアプリ自体に直接組み込む場合は、AppleのPush Notifications署名権限とプロバイダー設定が必要です。 [AppleのAPNs登録手順](https://developer.apple.com/documentation/usernotifications/registering-your-app-with-apns) · [Bark](https://github.com/Finb/Bark)
+従来の `device_key` も併用でき、重複を除いて最大8件に送信します。既定では本文は一般的な案内のみです。Bark本文に「接続元IP → ユーザー@サーバー」を表示する場合は、送信先とロック画面への露出を確認して include_connection を true にします。リンクは `disnana-saspam://request/要求UUID` です。Bark側でURLを開ける設定が必要です。旧サーバーの通知や通知テストは一覧を開きます。アプリは未処理の要求を再取得し、IDが一意に一致した場合だけ詳細を表示します。リンクだけで承認されることはありません。接続情報の取得と承認は、アプリでサーバーに接続してから行います。APNsをアプリ自体に直接組み込む場合は、AppleのPush Notifications署名権限とプロバイダー設定が必要です。 [AppleのAPNs登録手順](https://developer.apple.com/documentation/usernotifications/registering-your-app-with-apns) · [Bark](https://github.com/Finb/Bark)
 
 ## 予備キーの追加・交換
 

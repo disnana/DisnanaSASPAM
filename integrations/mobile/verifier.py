@@ -397,6 +397,7 @@ def main():
     revoke_key.add_argument("pair_id")
     revoke_key.add_argument("credential_id")
     invite = commands.add_parser("invite")
+    invite.add_argument("--qr", action="store_true", help="Show the single-use invitation as a terminal QR code")
     invite.add_argument("actor")
     invite.add_argument("ssh_user", nargs="+")
     activate = commands.add_parser("activate")
@@ -409,7 +410,13 @@ def main():
     if args.command == "serve":
         serve(registry)
     elif args.command == "invite":
-        print(json.dumps(registry.invite(args.actor, args.ssh_user)))
+        if args.qr:
+            import qrcode
+            code = qrcode.QRCode(border=4)
+            code.add_data(json.dumps(registry.invite(args.actor, args.ssh_user), separators=(",", ":")))
+            code.print_ascii(invert=True)
+        else:
+            print(json.dumps(registry.invite(args.actor, args.ssh_user)))
     elif args.command == "activate":
         registry.activate(args.pair_id, args.fingerprint)
     elif args.command == "revoke":

@@ -26,8 +26,8 @@ struct Ntfy { enabled: bool, server: String, topic: String }
 impl Default for Ntfy { fn default() -> Self { Self { enabled: false, server: "https://ntfy.sh".into(), topic: String::new() } } }
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default)]
-struct Bark { enabled: bool, server: String, device_key: String, device_keys: Vec<String> }
-impl Default for Bark { fn default() -> Self { Self { enabled: false, server: "https://api.day.app".into(), device_key: String::new(), device_keys: Vec::new() } } }
+struct Bark { include_connection: bool, enabled: bool, server: String, device_key: String, device_keys: Vec<String> }
+impl Default for Bark { fn default() -> Self { Self { include_connection: false, enabled: false, server: "https://api.day.app".into(), device_key: String::new(), device_keys: Vec::new() } } }
 impl Bark {
     fn keys(&self) -> std::collections::BTreeSet<&str> {
         self.device_keys.iter().map(String::as_str).chain([self.device_key.as_str()])
@@ -212,7 +212,7 @@ async fn handle_pam(mut stream: UnixStream, state: Arc<State>) {
                     else {
                         let mut error = None;
                         for provider in enabled {
-                            if let Err(e) = send_push(&state.http, &state.config, provider, title, msg).await {
+                            if let Err(e) = send_push(&state.http, &state.config, provider, title, msg, None).await {
                                 error = Some(e);
                                 break;
                             }
@@ -275,6 +275,7 @@ async fn send_push(
     provider: &str,
     title: &str,
     msg: &str,
+    request_id: Option<&str>,
 ) -> Result<(), String> {
     let response = match provider {
         "ntfy" if config.ntfy.enabled => {
@@ -291,7 +292,10 @@ async fn send_push(
                     "body": msg, "group": "SASPAM", "level": "timeSensitive",
                 });
                 if config.mobile.required {
-                    body["url"] = serde_json::json!("disnana-saspam://inbox");
+                    // Only the daemon-generated, non-authorizing request UUID goes to Bark.
+                    let link = request_id.map(|id| format!("disnana-saspam://request/{id}"))
+                        .unwrap_or_else(|| "disnana-saspam://inbox".to_owned());
+                    body["url"] = serde_json::json!(link);
                 }
                 let request = http.post(&url).json(&body);
                 sends.spawn(async move {
@@ -331,12 +335,17 @@ async fn notify(state: &State, r: &PendingRequest) {
              r.user, r.server_name, r.remote_host, conf.general.timeout_seconds, r.request_id))
     };
     if conf.ntfy.enabled {
-        if let Err(e) = send_push(&state.http, conf, "ntfy", &title, &msg).await {
+        if let Err(e) = send_push(&state.http, conf, "ntfy", &title, &msg, None).await {
             eprintln!("saspam notification ntfy error: {e}");
         }
     }
     if conf.bark.enabled {
-        if let Err(e) = send_push(&state.http, conf, "bark", &title, &msg).await {
+        let bark_msg = if conf.mobile.required && conf.bark.include_connection {
+            format!("{} → {}@{}", r.remote_host, r.user, r.server_name)
+        } else {
+            msg
+        };
+        if let Err(e) = send_push(&state.http, conf, "bark", &title, &bark_msg, Some(&r.request_id)).await {
             eprintln!("saspam notification Bark error: {e}");
         }
     }
@@ -570,14 +579,33 @@ allowed_role_ids = ["333333333333333333"]
         config.ntfy.topic = "secure1234567890abcdefghijklmnop".into();
         config.ntfy.server = format!("http://{address}");
         let client = reqwest::Client::builder().timeout(Duration::from_secs(3)).build().unwrap();
-        assert!(send_push(&client, &config, "ntfy", "test", "payload").await.is_ok());
+        assert!(send_push(&client, &config, "ntfy", "test", "payload", None).await.is_ok());
         observer.await.unwrap();
     }
 
     #[tokio::test]
-    async fn mobile_bark_fanout_is_generic_and_opens_only_the_inbox() {
+    async fn mobile_bark_fanout_targets_the_exact_request_without_connection_details() {
+        assert_bark_delivery(false).await;
+    }
+
+    #[tokio::test]
+    async fn mobile_bark_connection_details_are_opt_in() {
+        assert_bark_delivery(true).await;
+    }
+
+    async fn assert_bark_delivery(details: bool) {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
+        let mut state = state();
+        state.config.mobile.required = true;
+        state.config.bark.enabled = true;
+        state.config.bark.server = format!("http://{address}");
+        state.config.bark.device_key = "one".into();
+        state.config.bark.device_keys = vec!["one".into(), "two".into()];
+        let (request, _) = state.create("private-user".into(), "sshd".into(), "192.0.2.5".into(), vec![]).await.unwrap();
+        state.config.bark.include_connection = details;
+        let expected_details = format!("192.0.2.5 → private-user@{}", request.server_name);
+        let expected = format!("disnana-saspam://request/{}", request.request_id);
         let observer = tokio::spawn(async move {
             let mut recipients = std::collections::BTreeSet::new();
             for _ in 0..2 {
@@ -595,21 +623,18 @@ allowed_role_ids = ["333333333333333333"]
                 bytes.resize(headers_end + length, 0);
                 stream.read_exact(&mut bytes[headers_end..]).await.unwrap();
                 let body: serde_json::Value = serde_json::from_slice(&bytes[headers_end..]).unwrap();
-                assert_eq!(body["url"], "disnana-saspam://inbox");
+                assert_eq!(body["url"], expected);
                 let message = body["body"].as_str().unwrap();
-                assert!(!message.contains("private-user") && !message.contains("192.0.2.5"));
+                if details {
+                    assert_eq!(message, expected_details);
+                } else {
+                    assert!(!message.contains("private-user") && !message.contains("192.0.2.5"));
+                }
                 recipients.insert(body["device_key"].as_str().unwrap().to_owned());
                 stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await.unwrap();
             }
             recipients
         });
-        let mut state = state();
-        state.config.mobile.required = true;
-        state.config.bark.enabled = true;
-        state.config.bark.server = format!("http://{address}");
-        state.config.bark.device_key = "one".into();
-        state.config.bark.device_keys = vec!["one".into(), "two".into()];
-        let (request, _) = state.create("private-user".into(), "sshd".into(), "192.0.2.5".into(), vec![]).await.unwrap();
         time::timeout(Duration::from_secs(3), notify(&state, &request)).await.unwrap();
         let recipients = observer.await.unwrap();
         assert_eq!(recipients.into_iter().collect::<Vec<_>>(), ["one", "two"]);
@@ -618,8 +643,8 @@ allowed_role_ids = ["333333333333333333"]
     async fn disabled_push_provider_does_not_connect() {
         let config = Config::default();
         let client = reqwest::Client::new();
-        assert!(send_push(&client, &config, "ntfy", "title", "body").await.is_err());
-        assert!(send_push(&client, &config, "bark", "title", "body").await.is_err());
+        assert!(send_push(&client, &config, "ntfy", "title", "body", None).await.is_err());
+        assert!(send_push(&client, &config, "bark", "title", "body", None).await.is_err());
     }
 
     #[test]

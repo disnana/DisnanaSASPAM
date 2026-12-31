@@ -3,10 +3,16 @@ import Foundation
 #if os(iOS)
 import CryptoKit
 import UserNotifications
+import AVFoundation
+import VisionKit
+import UIKit
 #endif
 
 @main
 struct DisnanaApprovalApp: App {
+    #if os(iOS)
+    @UIApplicationDelegateAdaptor(ApprovalDelegate.self) private var delegate
+    #endif
     var body: some Scene {
         WindowGroup { ApprovalScreen() }
     }
@@ -20,15 +26,21 @@ private struct ServerSnapshot: Sendable {
 
 #if os(iOS)
 @MainActor
+private final class ApprovalDelegate: NSObject, UIApplicationDelegate {
+    func application(_ application: UIApplication,
+                     didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        UNUserNotificationCenter.current().delegate = InboxNotifications.shared
+        return true
+    }
+}
+
+@MainActor
 private final class InboxNotifications: NSObject, ObservableObject, UNUserNotificationCenterDelegate {
+    static let shared = InboxNotifications()
+    @Published var destination: ApprovalLink?
     @Published private(set) var enabled = false
     private let center = UNUserNotificationCenter.current()
     private var seen: [String: Date] = [:]
-
-    override init() {
-        super.init()
-        center.delegate = self
-    }
 
     func checkPermission() async {
         let settings = await center.notificationSettings()
@@ -41,21 +53,31 @@ private final class InboxNotifications: NSObject, ObservableObject, UNUserNotifi
         return enabled
     }
 
+    func markSeen(_ request: SSHRequest) { seen[request.id] = request.deadline }
+
     func showNew(_ requests: [SSHRequest]) async {
         guard enabled else { return }
         let now = Date()
         seen = seen.filter { $0.value > now }
-        var found = false
         for request in requests where request.deadline > now && seen[request.id] == nil {
             seen[request.id] = request.deadline
-            found = true
+            let content = UNMutableNotificationContent()
+            content.title = "SSH承認  ·  \(request.user)@\(request.serverName)"
+            content.body = "接続元IP  \(request.remoteHost)"
+            content.sound = .default
+            content.userInfo = ["request_id": request.id]
+            do {
+                try await center.add(UNNotificationRequest(identifier: "ssh-" + request.id, content: content, trigger: nil))
+            } catch { seen[request.id] = nil }
         }
-        guard found else { return }
-        let content = UNMutableNotificationContent()
-        content.title = "SSH承認"
-        content.body = "新しいSSH承認要求があります。"
-        content.sound = .default
-        try? await center.add(UNNotificationRequest(identifier: "ssh-inbox", content: content, trigger: nil))
+    }
+
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
+                                            didReceive response: UNNotificationResponse) async {
+        guard response.actionIdentifier == UNNotificationDefaultActionIdentifier,
+              let raw = response.notification.request.content.userInfo["request_id"] as? String,
+              let id = UUID(uuidString: raw) else { return }
+        await MainActor.run { self.destination = .request(id) }
     }
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
@@ -71,7 +93,7 @@ private final class ApprovalModel: ObservableObject {
     @Published var busy: String?
     @Published var notice: String?
     @Published var loaded = false
-    private var refreshing = false
+    private(set) var refreshing = false
     private var mutation = 0
 
     func load() {
@@ -400,7 +422,7 @@ private struct ApprovalPalette {
 
 @MainActor
 private struct ApprovalScreen: View {
-    private enum Route {
+    private enum Route: Hashable {
         case home
         case servers
         case add
@@ -418,7 +440,30 @@ private struct ApprovalScreen: View {
 
     @Environment(\.colorScheme) private var colorScheme
     @StateObject private var model = ApprovalModel()
+    #if os(iOS)
+    @State private var root = Route.home
+    @State private var pages: [Route] = []
+    @State private var scanning = false
+    private var route: Route {
+        get { pages.last ?? root }
+        nonmutating set {
+            switch newValue {
+            case .home, .servers, .notifications:
+                pages = []
+                root = newValue
+            case .request:
+                root = .home
+                pages = [newValue]
+            case .keyChange(let profile, _):
+                pages = [.settings(profile), newValue]
+            case .add, .settings:
+                pages = [newValue]
+            }
+        }
+    }
+    #else
     @State private var route = Route.home
+    #endif
     @State private var now = Date()
     #if os(iOS)
     @State private var invitation = ""
@@ -430,7 +475,7 @@ private struct ApprovalScreen: View {
     @State private var keyLabel = ""
     #if os(iOS)
     @Environment(\.scenePhase) private var scenePhase
-    @StateObject private var inboxNotifications = InboxNotifications()
+    @ObservedObject private var inboxNotifications = InboxNotifications.shared
     #endif
 
     private var palette: ApprovalPalette { ApprovalPalette(dark: colorScheme == .dark) }
@@ -466,32 +511,33 @@ private struct ApprovalScreen: View {
 
     var body: some View {
         Group {
-            switch route {
             #if os(iOS)
-            case .home, .servers, .notifications, .request:
+            NavigationStack(path: $pages) {
                 tabs(selectedTab)
-                    .sheet(item: Binding<PendingApproval?>(get: {
-                        if case let .request(enrollment, request) = route {
-                            return PendingApproval(enrollment: enrollment, request: request)
+                    .navigationDestination(for: Route.self) { target in
+                        Group {
+                            switch target {
+                            case .request(let enrollment, let request): connection(enrollment, request)
+                            case .add: addServer
+                            case .settings(let enrollment): serverSettings(enrollment)
+                            case .keyChange(let enrollment, let key): keyChange(enrollment, replacing: key)
+                            default: EmptyView()
+                            }
                         }
-                        return nil
-                    }, set: { value in
-                        if value == nil, case .request = route { go(to: .home) }
-                    })) { item in
-                        connection(item.enrollment, item.request)
-                            .foregroundStyle(palette.ink)
-                            .background(backdrop)
-                            .presentationDragIndicator(.visible)
-                            .interactiveDismissDisabled(model.busy != nil)
+                        .background(backdrop)
+                        .navigationBarTitleDisplayMode(.inline)
+                        .navigationBarBackButtonHidden(model.busy != nil)
                     }
+            }
             #else
+            switch route {
             case .home, .servers, .notifications: tabs(selectedTab)
             case .request(let enrollment, let request): connection(enrollment, request)
-            #endif
             case .add: addServer
             case .settings(let enrollment): serverSettings(enrollment)
             case .keyChange(let enrollment, let key): keyChange(enrollment, replacing: key)
             }
+            #endif
         }
         .foregroundStyle(palette.ink)
         .background(backdrop)
@@ -521,9 +567,32 @@ private struct ApprovalScreen: View {
             }
         }
         .onOpenURL { url in
-            guard url.absoluteString == "disnana-saspam://inbox", model.busy == nil else { return }
+            if let link = ApprovalLink(url) { inboxNotifications.destination = link }
+        }
+        .task(id: inboxNotifications.destination) {
+            guard let link = inboxNotifications.destination else { return }
+            while model.busy != nil || model.refreshing || scenePhase != .active {
+                do { try await Task.sleep(for: .milliseconds(120)) } catch { return }
+            }
+            guard !Task.isCancelled else { return }
+            if !model.loaded { model.load() }
+            guard model.loaded else { inboxNotifications.destination = nil; return }
+            scanning = false
             go(to: .home)
-            Task { await model.refresh() }
+            await model.refresh()
+            guard !Task.isCancelled, inboxNotifications.destination == link else { return }
+            now = Date()
+            let items = pending
+            if case .request = link {
+                if let index = link.uniqueIndex(in: items.map({ $0.request.id })) {
+                    let item = items[index]
+                    inboxNotifications.markSeen(item.request)
+                    go(to: .request(item.enrollment, item.request))
+                } else {
+                    model.notice = "通知の接続要求を確認できません。期限切れ、承認済み、または通信状態を確認してください。"
+                }
+            }
+            inboxNotifications.destination = nil
         }
         #endif
     }
@@ -533,11 +602,19 @@ private struct ApprovalScreen: View {
     }
 
     private var selectedTab: MainTab {
+        #if os(iOS)
+        switch root {
+        case .servers: .servers
+        case .notifications: .notifications
+        default: .home
+        }
+        #else
         switch route {
         case .servers: .servers
         case .notifications: .notifications
         default: .home
         }
+        #endif
     }
 
     @ViewBuilder
@@ -707,14 +784,14 @@ private struct ApprovalScreen: View {
                     hostMark(host, size: 48)
                     VStack(alignment: .leading, spacing: 4) {
                         Text(request.serverName).font(.title2).bold()
-                        Text(request.user).font(.subheadline).foregroundStyle(palette.secondary)
+                        Text("ログイン先ユーザー  " + request.user).font(.subheadline).foregroundStyle(palette.secondary)
                     }
                     Spacer(minLength: 0)
                     chevron
                 }
                 VStack(alignment: .leading, spacing: 9) {
                     addressLine("server.rack", text: host)
-                    addressLine("network", text: "接続元  " + request.remoteHost)
+                    addressLine("network", text: "接続元IP  " + request.remoteHost)
                 }
                 divider
                 HStack(spacing: 6) {
@@ -848,16 +925,67 @@ private struct ApprovalScreen: View {
         return "残り \(seconds / 60)分\(seconds % 60)秒"
     }
 
+    #if os(iOS)
+    private func readInvite(_ text: String?) {
+        scanning = false
+        guard let text, text.utf8.count <= 4096, (try? Invitation.parse(text)) != nil else {
+            invitation = ""
+            model.notice = text == nil ? "カメラを使えません。招待JSONをペーストしてください。" : "有効な招待を読み取れませんでした。"
+            return
+        }
+        model.notice = nil
+        invitation = text
+    }
+    #endif
+
     private var addServer: some View {
         page("サーバーを追加", back: .servers) {
             VStack(alignment: .leading, spacing: 13) {
                 Text("管理者からの招待").font(.headline)
+                #if os(iOS)
+                Button {
+                    Task {
+                        guard DataScannerViewController.isSupported,
+                              await AVCaptureDevice.requestAccess(for: .video),
+                              DataScannerViewController.isAvailable else { readInvite(nil); return }
+                        scanning = true
+                    }
+                } label: {
+                    Label("招待QRコードを読み取る", systemImage: "qrcode.viewfinder")
+                        .frame(maxWidth: .infinity, minHeight: Layout.target)
+                }
+                .buttonStyle(.bordered)
+                .disabled(model.busy != nil)
+                .sheet(isPresented: $scanning) {
+                    NavigationStack {
+                        InvitationScanner(result: readInvite)
+                            .navigationTitle("招待QRコード")
+                            .navigationBarTitleDisplayMode(.inline)
+                            .toolbar {
+                                ToolbarItem(placement: .cancellationAction) {
+                                    Button("キャンセル") { scanning = false }
+                                }
+                            }
+                    }
+                }
+                HStack {
+                    Text("招待JSON").foregroundStyle(palette.secondary)
+                    Spacer()
+                    PasteButton(payloadType: String.self) { values in readInvite(values.first) }
+                }
+                .disabled(model.busy != nil)
+                if let invite = try? Invitation.parse(invitation) {
+                    Text("登録先を確認").font(.subheadline).foregroundStyle(palette.secondary)
+                    Text(invite.origin).font(.headline).fixedSize(horizontal: false, vertical: true)
+                }
+                #else
                 SecureField("招待JSONを貼り付け", text: $invitation)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .accessibilityLabel("招待JSON")
                     .padding(12)
                     .background(palette.canvas, in: RoundedRectangle(cornerRadius: 10))
+                #endif
                 actionButton("iPhoneとYubiKeyを登録", icon: "key",
                              disabled: invitation.isEmpty || model.busy != nil) {
                     let text = invitation
@@ -962,7 +1090,7 @@ private struct ApprovalScreen: View {
         page("通知", back: nil) {
             VStack(alignment: .leading, spacing: 12) {
                 Text("アプリの使用中").font(.headline)
-                Text("新しいSSH承認要求を検出すると通知します。")
+                Text("8秒ごとに確認し、接続元IPとログイン先ユーザーを要求ごとに通知します。")
                     .font(.subheadline).foregroundStyle(palette.secondary)
                 #if os(iOS)
                 if inboxNotifications.enabled {
@@ -988,7 +1116,7 @@ private struct ApprovalScreen: View {
             .background(palette.surface, in: RoundedRectangle(cornerRadius: Layout.corner))
             VStack(alignment: .leading, spacing: 8) {
                 Text("ロック中の通知").font(.headline)
-                Text("管理者がサーバーにBarkを設定すると、通知からこのアプリの一覧を開けます。")
+                Text("個人署名版はBarkで受信します。通知をタップすると、対象の接続要求を取得して詳細を開きます。")
                     .font(.subheadline).foregroundStyle(palette.secondary)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -1012,9 +1140,9 @@ private struct ApprovalScreen: View {
                     Text(status).font(.subheadline).foregroundStyle(palette.warning)
                 }
                 VStack(spacing: 0) {
-                    detailRow("SSHユーザー", value: request.user, symbol: "person")
+                    detailRow("ログイン先ユーザー", value: request.user, symbol: "person")
                     Rectangle().fill(palette.separator).frame(height: 1)
-                    detailRow("接続元", value: request.remoteHost, symbol: "network")
+                    detailRow("接続元IP", value: request.remoteHost, symbol: "network")
                     divider
                     detailRow("残り時間", value: clockText(request), symbol: "clock")
                         .monospacedDigit().foregroundStyle(seconds <= 30 ? palette.warning : palette.ink)
@@ -1042,6 +1170,13 @@ private struct ApprovalScreen: View {
 
     private func page<Content: View>(_ title: String, back: Route? = .home,
                                     @ViewBuilder content: () -> Content) -> some View {
+        #if os(iOS)
+        ScrollView {
+            VStack(alignment: .leading, spacing: Layout.inset, content: content)
+                .padding(Layout.margin).frame(maxWidth: Layout.column).frame(maxWidth: .infinity)
+        }
+        .navigationTitle(title)
+        #else
         VStack(spacing: 0) {
             HStack(spacing: 12) {
                 if let back {
@@ -1068,6 +1203,7 @@ private struct ApprovalScreen: View {
                     .frame(maxWidth: .infinity)
             }
         }
+        #endif
     }
 
     private func destination(_ name: String, host: String) -> some View {
@@ -1089,7 +1225,7 @@ private struct ApprovalScreen: View {
                 .accessibilityHidden(true)
             Text(label).foregroundStyle(palette.secondary)
             Spacer(minLength: 0)
-            Text(value).bold().multilineTextAlignment(.trailing).fixedSize(horizontal: false, vertical: true)
+            Text(value).bold().multilineTextAlignment(.trailing).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
         }
         .font(.subheadline).padding(.vertical, 18)
     }

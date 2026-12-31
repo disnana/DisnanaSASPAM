@@ -24,6 +24,8 @@ server = "https://api.day.app"
 device_key = ""
 # Optional additional Bark recipients, one key per device.
 device_keys = []
+# Opt in to sending source IP, SSH username and server name to Bark.
+include_connection = false
 
 [mobile]
 # Experimental iPhone + WebAuthn approval. Both factors become mandatory
