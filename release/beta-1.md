@@ -8,8 +8,8 @@
 
 ## Ubuntuへの導入
 
-v1.0.0の自動更新対象から外すため本体の配布名に `beta-` を付けています。**このタグのソース**を取得し、そのディレクトリで下記の該当する手順だけを実行してください。ダウンロードした配布物は `SHA256SUMS` で確認できます。
+v1.0.0 の更新メニューと `--latest` がこのベータを選択できます。安定版を維持する場合は `--latest` を使用しないでください。通常名と `saspam-beta-` の本体は同一です。
 
 - 新規環境では `sudo bash scripts/install.sh --version v1.1.0-beta.1` を実行してください。
-- v1.0.0から更新する場合は、復旧用コンソールと既存SSH接続を確保し、`sudo saspam doctor` と `sudo saspam test` で確認します。`sudo bash scripts/update.sh --version v1.1.0-beta.1 --dry-run` が成功したら同じコマンドから `--dry-run` を外して実行してください。
+- v1.0.0から更新する場合は、復旧用コンソールと既存SSH接続を確保し、`sudo saspam doctor` と `sudo saspam test` で確認します。`sudo saspam update --version v1.1.0-beta.1 --dry-run` が成功したら同じコマンドから `--dry-run` を外して実行してください。
 - iPhone承認には別途 `mobile-approval-v1.1.0-beta.1.tar.gz` とHTTPS設定が必要です。[登録・設定・切り戻し手順](https://github.com/disnana/DisnanaSASPAM/blob/v1.1.0-beta.1/docs/iphone-yubikey.md) を確認してください。追加サービスは本体と別管理です。

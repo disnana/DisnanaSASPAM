@@ -1,6 +1,6 @@
 # Installation and configuration
 
-> **v1.1.0-beta.1** · Test environments only. Stable remains v1.0.0. For upgrades from v1.0.0, download and extract the beta source and run the update script from its root directory. The stable updater does not discover this beta. [GitHub Release](https://github.com/disnana/DisnanaSASPAM/releases/tag/v1.1.0-beta.1)
+> **v1.1.0-beta.1** · Test environments only. Stable remains v1.0.0. The v1.0.0 update menu lists this beta. Avoid `--latest` if you want to stay on stable. [GitHub Release](https://github.com/disnana/DisnanaSASPAM/releases/tag/v1.1.0-beta.1)
 
 [日本語](../installation.md) | **English** · [Documentation index](../README.md) · [English README](../../README.en.md)
 

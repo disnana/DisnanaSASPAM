@@ -1,6 +1,6 @@
 # DisnanaSASPAM
 
-> **v1.1.0-beta.1** · Test environments only. Stable remains v1.0.0. For upgrades from v1.0.0, download and extract the beta source and run the update script from its root directory. The stable updater does not discover this beta. [GitHub Release](https://github.com/disnana/DisnanaSASPAM/releases/tag/v1.1.0-beta.1)
+> **v1.1.0-beta.1** · Test environments only. Stable remains v1.0.0. The v1.0.0 update menu lists this beta. Avoid `--latest` if you want to stay on stable. [GitHub Release](https://github.com/disnana/DisnanaSASPAM/releases/tag/v1.1.0-beta.1)
 
 [**日本語**](README.md) | **English**
 
@@ -162,8 +162,8 @@ The interactive menu also offers the Release picker. **The updater's `--latest` 
 To upgrade an older version that includes the updater:
 
 ```bash
-sudo bash scripts/update.sh --version v1.1.0-beta.1 --dry-run
-sudo bash scripts/update.sh --version v1.1.0-beta.1
+sudo saspam update --version v1.1.0-beta.1 --dry-run
+sudo saspam update --version v1.1.0-beta.1
 ```
 
 If this beta is already installed, add `--allow-reinstall` only for an intentional reinstall (also required for a same-version `--dry-run`). An older target requires `--allow-downgrade`; select only a version whose compatibility you have reviewed. Downgrading to an alpha is not the normal update path.

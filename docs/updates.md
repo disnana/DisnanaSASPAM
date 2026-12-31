@@ -1,6 +1,6 @@
 # 更新・ダウングレード・自動復旧（v1.1.0-beta.1）
 
-> **v1.1.0-beta.1** は検証用です。安定版は v1.0.0 です。v1.0.0 の更新メニューにはこのベータは表示されません。更新はこのタグのソースを展開し、その直下で更新スクリプトを実行してください。[GitHub Release](https://github.com/disnana/DisnanaSASPAM/releases/tag/v1.1.0-beta.1)
+> **v1.1.0-beta.1** は検証用です。安定版は v1.0.0 です。v1.0.0 の更新メニューと `--latest` もこのベータを選択できます。安定版を維持する場合は `--latest` を使用しないでください。[GitHub Release](https://github.com/disnana/DisnanaSASPAM/releases/tag/v1.1.0-beta.1)
 
 **日本語** | [English](en/updates.md) · [ドキュメント一覧](README.md) · [README](../README.md)
 
@@ -18,11 +18,11 @@ DisnanaSASPAMの更新処理は **SSHのPAM保護を解除しない** ことを�
 alpha.4以降の、v1.1.0-beta.1より古い版から更新する例です。alpha.3以前は下記の別手順を使ってください
 
 ```bash
-sudo bash scripts/update.sh --version v1.1.0-beta.1 --dry-run
-sudo bash scripts/update.sh --version v1.1.0-beta.1
+sudo saspam update --version v1.1.0-beta.1 --dry-run
+sudo saspam update --version v1.1.0-beta.1
 ```
 
-現在のバージョンと同じ版を再配置する場合は `--allow-reinstall` が必要です。同じ版の事前検証も `sudo bash scripts/update.sh --version v1.1.0-beta.1 --allow-reinstall --dry-run` と指定します。`--rollback`は前回確定した更新のバックアップへ戻す操作で、初回インストールの取り消しではありません。`--skip-approval-test` はSSHのPAM保護が **無効なときに限って** 利用できます
+現在のバージョンと同じ版を再配置する場合は `--allow-reinstall` が必要です。同じ版の事前検証も `sudo saspam update --version v1.1.0-beta.1 --allow-reinstall --dry-run` と指定します。`--rollback`は前回確定した更新のバックアップへ戻す操作で、初回インストールの取り消しではありません。`--skip-approval-test` はSSHのPAM保護が **無効なときに限って** 利用できます
 
 旧版へ変更する場合だけ、互換性を確認した対象タグと`--allow-downgrade`を明示します。Alpha版への変更は通常の更新手順ではありません。現在の設定や更新・復旧プロトコルに対応しない版を強制導入しないでください
 

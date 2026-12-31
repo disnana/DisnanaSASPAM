@@ -1,6 +1,6 @@
 # DisnanaSASPAM
 
-> **v1.1.0-beta.1** は検証用です。安定版は v1.0.0 です。v1.0.0 の更新メニューにはこのベータは表示されません。更新はこのタグのソースを展開し、その直下で更新スクリプトを実行してください。[GitHub Release](https://github.com/disnana/DisnanaSASPAM/releases/tag/v1.1.0-beta.1)
+> **v1.1.0-beta.1** は検証用です。安定版は v1.0.0 です。v1.0.0 の更新メニューと `--latest` もこのベータを選択できます。安定版を維持する場合は `--latest` を使用しないでください。[GitHub Release](https://github.com/disnana/DisnanaSASPAM/releases/tag/v1.1.0-beta.1)
 
 **日本語** | [English](README.en.md)
 
@@ -162,8 +162,8 @@ sudo saspam update --latest   # 最新の配布版を自動選択
 ## 更新・ダウングレード・自動ロールバック
 
 ```bash
-sudo bash scripts/update.sh --version v1.1.0-beta.1 --dry-run
-sudo bash scripts/update.sh --version v1.1.0-beta.1
+sudo saspam update --version v1.1.0-beta.1 --dry-run
+sudo saspam update --version v1.1.0-beta.1
 ```
 
 既にv1.1.0-beta.1の場合は、意図した再配置に限って`--allow-reinstall`を追加します（同じ版の`--dry-run`にも必要です）。旧版への変更には`--allow-downgrade`が必要ですが、互換性を検証した版だけを指定してください。Alpha版へのダウングレードは通常の更新手順ではありません

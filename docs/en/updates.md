@@ -1,6 +1,6 @@
 # Updates, downgrades and automated rollback (v1.1.0-beta.1)
 
-> **v1.1.0-beta.1** · Test environments only. Stable remains v1.0.0. For upgrades from v1.0.0, download and extract the beta source and run the update script from its root directory. The stable updater does not discover this beta. [GitHub Release](https://github.com/disnana/DisnanaSASPAM/releases/tag/v1.1.0-beta.1)
+> **v1.1.0-beta.1** · Test environments only. Stable remains v1.0.0. The v1.0.0 update menu lists this beta. Avoid `--latest` if you want to stay on stable. [GitHub Release](https://github.com/disnana/DisnanaSASPAM/releases/tag/v1.1.0-beta.1)
 
 [日本語](../updates.md) | **English** · [Documentation index](../README.md) · [English README](../../README.en.md)
 
@@ -20,13 +20,13 @@ These examples upgrade an older installation that already has the updater (alpha
 
 ```bash
 # Download/check the requested release without switching live files
-sudo bash scripts/update.sh --version v1.1.0-beta.1 --dry-run
+sudo saspam update --version v1.1.0-beta.1 --dry-run
 
 # Upgrade an older installation to the published release
-sudo bash scripts/update.sh --version v1.1.0-beta.1
+sudo saspam update --version v1.1.0-beta.1
 ```
 
-If this beta is already installed, an intentional reinstall requires `--allow-reinstall`. A same-version preflight also needs this flag: `sudo bash scripts/update.sh --version v1.1.0-beta.1 --allow-reinstall --dry-run`. Rollback restores a committed update backup; it does not undo the initial installation.
+If this beta is already installed, an intentional reinstall requires `--allow-reinstall`. A same-version preflight also needs this flag: `sudo saspam update --version v1.1.0-beta.1 --allow-reinstall --dry-run`. Rollback restores a committed update backup; it does not undo the initial installation.
 
 Only when deliberately selecting an older, compatibility-reviewed tag should you add `--allow-downgrade`. Downgrading to an alpha is not the normal update path. Never force a release that cannot read the current configuration or support the update/recovery protocol.
 
@@ -57,7 +57,7 @@ Alpha.3 and earlier do **not** ship the update transaction helper. The following
 4. **Run `sudo saspam setup` for every legacy migration** to review/save the configuration and restart the daemon and Bot. The installer alone does not restart running old processes. Alpha.1's old user-ID settings are incompatible and must be replaced with role-based settings. Then run `sudo saspam doctor` and complete a real Discord approval via `sudo saspam test`
 5. Enable the gate only after successful tests, with `sudo saspam enable --ack-recovery --ack-tested`, and test from another SSH connection
 
-Alpha.4 and later use `sudo bash scripts/update.sh --version v1.1.0-beta.1` with the existing PAM hook kept in place, subject to compatibility and recovery checks. Alpha.4 requires the explicit version; an intermediate installation of alpha.5 is not required by the updater.
+Alpha.4 and later use `sudo saspam update --version v1.1.0-beta.1` with the existing PAM hook kept in place, subject to compatibility and recovery checks. Alpha.4 requires the explicit version; an intermediate installation of alpha.5 is not required by the updater.
 
 ## Why new-SSH blocking is not supported yet
 

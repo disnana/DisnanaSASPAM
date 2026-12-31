@@ -1,6 +1,6 @@
 # インストール・セットアップ（v1.1.0-beta.1）
 
-> **v1.1.0-beta.1** は検証用です。安定版は v1.0.0 です。v1.0.0 の更新メニューにはこのベータは表示されません。更新はこのタグのソースを展開し、その直下で更新スクリプトを実行してください。[GitHub Release](https://github.com/disnana/DisnanaSASPAM/releases/tag/v1.1.0-beta.1)
+> **v1.1.0-beta.1** は検証用です。安定版は v1.0.0 です。v1.0.0 の更新メニューと `--latest` もこのベータを選択できます。安定版を維持する場合は `--latest` を使用しないでください。[GitHub Release](https://github.com/disnana/DisnanaSASPAM/releases/tag/v1.1.0-beta.1)
 
 **日本語** | [English](en/installation.md) · [ドキュメント一覧](README.md) · [README](../README.md)
 
@@ -108,7 +108,7 @@ sudo saspam notify test bark
 
 ### 初期バージョンからの更新
 
-alpha.3以前には更新コマンドがありません。alpha.4以降ではPAMを無効化せず `sudo bash scripts/update.sh --version v1.1.0-beta.1` を利用できます。設定互換性と復旧経路を確認し、[更新ガイド](updates.md)の事前検証・旧版移行手順に従ってください
+alpha.3以前には更新コマンドがありません。alpha.4以降ではPAMを無効化せず `sudo saspam update --version v1.1.0-beta.1` を利用できます。設定互換性と復旧経路を確認し、[更新ガイド](updates.md)の事前検証・旧版移行手順に従ってください
 
 ## 安全に設定を変更するには
 
