@@ -26,8 +26,14 @@ jobs:
           name: PIVLab
           path: dist/PIVLab*
           if-no-files-found: error
+  simulator:
+    runs-on: macos-26
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Check simulator launch
-        timeout-minutes: 5
         run: bash ios/PIVLab/smoke.sh
       - uses: actions/upload-artifact@v4
         with:
@@ -41,11 +47,11 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          pattern: PIVLab*
+          name: PIVLab
           merge-multiple: true
       - name: Stage an unpublished test build
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           sha256sum -c PIVLab.sha256
-          gh release create "piv-lab-test-$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft --prerelease --latest=false --title "PIV Lab 0.1 • iOS 26 実機検証用" --notes "SideStore再署名用の未署名IPAです。SSH承認本体の更新は含みません。" PIVLab.ipa PIVLab.sha256 PIVLab-screen.png
+          gh release create "piv-lab-test-$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft --prerelease --latest=false --title "PIV Lab 0.1 • iOS 26 実機検証用" --notes "SideStore再署名用の未署名IPAです。SSH承認本体の更新は含みません。" PIVLab.ipa PIVLab.sha256

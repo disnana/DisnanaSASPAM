@@ -1,6 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")/../.."
+mkdir -p dist
 work=$(mktemp -d)
 app=$work/PIVLab.app
 mkdir -p "$app"
