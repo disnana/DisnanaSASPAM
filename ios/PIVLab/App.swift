@@ -15,6 +15,43 @@ struct LabView: View {
     @State private var copied = false
     @State private var initialized = false
 
+    @ViewBuilder private var directControls: some View {
+            if let proof = lab.proof {
+                Section("読み取った証明書") {
+                    LabeledContent("SHA-256 先頭", value: proof.short)
+                    if !lab.verified && proof.remaining >= 2 {
+                        SecureField("PIV PIN（数字6〜8桁）", text: $pin)
+                            .keyboardType(.numberPad).focused($focused)
+                            .privacySensitive().disabled(!lab.busy.isEmpty)
+                    }
+                } footer: {
+                    if !lab.verified {
+                        Text("読取時点で残り\(proof.remaining)回。PIV PINはアプリ内で入力し、証明書が一致したカードにNFCで1回だけ渡します。不明な場合は入力しないでください。")
+                    }
+                }
+            }
+            Section {
+                Button {
+                    focused = false
+                    copied = false
+                    let input = lab.proof == nil ? nil : pin
+                    pin = ""
+                    if lab.verified { lab.check(); return }
+                    Task { await lab.readDirect(pin: input) }
+                } label: {
+                    Label(lab.verified ? "別のテストを開始" : lab.proof == nil ? "NFCで証明書を読む" : "同じカードで署名",
+                          systemImage: lab.proof == nil ? "wave.3.right" : "signature")
+                        .font(.headline).frame(maxWidth: .infinity, minHeight: 40)
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(!lab.ready || !lab.busy.isEmpty || (!lab.verified && lab.proof != nil &&
+                    ((lab.proof?.remaining ?? 0) < 2 || !(6...8).contains(pin.utf8.count) || !pin.utf8.allSatisfy({ $0 >= 48 && $0 <= 57 }))))
+                .listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
+            } footer: {
+                Text("YubiKey 5 NFC・9a・ECC P-256 用。自分の検証用カードだけを使用してください。iOS登録やカードの書き換えは行いません。")
+            }
+    }
+
     var body: some View {
         NavigationStack {
             List {
@@ -42,40 +79,7 @@ struct LabView: View {
                     .padding(.vertical, 10).listRowBackground(Color.clear)
                 }
                 if lab.direct {
-                    if let proof = lab.proof {
-                        Section("読み取った証明書") {
-                            LabeledContent("SHA-256 先頭", value: proof.short)
-                            if !lab.verified && proof.remaining >= 2 {
-                                SecureField("PIV PIN（数字6〜8桁）", text: $pin)
-                                    .keyboardType(.numberPad).focused($focused)
-                                    .privacySensitive().disabled(!lab.busy.isEmpty)
-                            }
-                        } footer: {
-                            if !lab.verified {
-                                Text("読取時点で残り" + String(proof.remaining) + "回。PIV PINはアプリ内で入力し、証明書が一致したカードにNFCで1回だけ渡します。不明な場合は入力しないでください。")
-                            }
-                        }
-                    }
-                    Section {
-                        Button {
-                            focused = false
-                            copied = false
-                            let input = lab.proof == nil ? nil : pin
-                            pin = ""
-                            if lab.verified { lab.check(); return }
-                            Task { await lab.readDirect(pin: input) }
-                        } label: {
-                            Label(lab.verified ? "別のテストを開始" : lab.proof == nil ? "NFCで証明書を読む" : "同じカードで署名",
-                                  systemImage: lab.proof == nil ? "wave.3.right" : "signature")
-                                .font(.headline).frame(maxWidth: .infinity, minHeight: 40)
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .disabled(!lab.ready || !lab.busy.isEmpty || (!lab.verified && lab.proof != nil &&
-                            ((lab.proof?.remaining ?? 0) < 2 || !(6...8).contains(pin.utf8.count) || !pin.utf8.allSatisfy({ $0 >= 48 && $0 <= 57 }))))
-                        .listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
-                    } footer: {
-                        Text("YubiKey 5 NFC・9a・ECC P-256 用。自分の検証用カードだけを使用してください。iOS登録やカードの書き換えは行いません。")
-                    }
+                    directControls
                 } else {
                 Section {
                     if !lab.choices.isEmpty {
