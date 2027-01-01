@@ -124,7 +124,7 @@ impl State {
     }
     async fn finish(&self, id: &str, decision: Decision, actor: &str, guild_id: &str, channel_id: &str, role_ids: &[String]) -> Result<Status, String> {
         if !self.config.discord.enabled || (self.config.mobile.required && self.config.mobile.hybrid == "off") {
-            return Err("this coordinator requires iPhone and FIDO approval".into());
+            return Err("this coordinator requires iPhone approval".into());
         }
         // The Discord adapter checks the authenticated member's roles and channel
         // permissions from the interaction payload; the daemon independently

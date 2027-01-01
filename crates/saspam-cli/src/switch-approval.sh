@@ -18,6 +18,7 @@ if [[ $mode == discord ]]; then
   next=(saspam-discord)
   previous=(saspam-mobile-gateway saspam-mobile-verifier)
 else
+  grep -q "^SASPAM_PIN=" /etc/saspam/mobile.env || { echo "Set up native iPhone support first" >&2; exit 1; }
   [[ -s /etc/saspam/mobile.env && -x /opt/saspam/mobile-venv/bin/python ]] || {
     echo 'Install the mobile services and configure mobile.env first.' >&2; exit 1;
   }
@@ -70,6 +71,7 @@ done
 install -m 0600 "$tx/candidate" "$cfg.next"
 mv -f "$cfg.next" "$cfg"
 systemctl restart saspamd
+systemctl enable saspamd
 systemctl enable "${next[@]}"
 systemctl restart "${next[@]}"
 sleep 2

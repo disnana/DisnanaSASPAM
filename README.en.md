@@ -1,10 +1,10 @@
 # DisnanaSASPAM
 
-**iPhone 0.4** Run `sudo saspam iphone` and choose 12 to check connectivity or 11 to switch to direct HTTPS on Tailscale IPs. Existing routing stays unchanged until you opt in.
+**iPhone 0.5 preview** Requires the native server from this branch and fresh QR enrollment. Incompatible with beta.4.
 
 **Bark**　Open `sudo saspam bark` to manage up to eight recipients, choose which connection details to send, and test delivery.
 
-**iPhone + YubiKey**　After updating, open `sudo saspam` → 10. iPhone management → 1. Initial setup and pairing. Choose Discord, iPhone, both or either. Either permits login with Discord alone.
+**iPhone + Face ID**　After updating, open `sudo saspam` → 10. iPhone management → 1. Initial setup and pairing. Choose Discord, iPhone, both or either. Either permits login with Discord alone.
 
 > **v1.1.0-beta.4** · Test environments only. Stable remains v1.0.0. The v1.0.0 update menu lists this beta. Avoid `--latest` if you want to stay on stable. [GitHub Release](https://github.com/disnana/DisnanaSASPAM/releases/tag/v1.1.0-beta.4)
 
@@ -12,7 +12,7 @@
 
 **Disnana Simple Advanced Security PAM** adds an explicit Discord approval gate **after successful primary SSH authentication** and before granting an SSH session on Ubuntu. The PAM component, approval coordinator, and management CLI are written in Rust; the Discord adapter runs as an unprivileged Python service.
 
-[Experimental iPhone + YubiKey approval](docs/iphone-yubikey.md)
+[Experimental iPhone + Face ID approval](docs/iphone.md)
 
 > **v1.1.0-beta.4 · Experimental prerelease.** This project has not passed an independent security audit and is **not recommended for production SSH servers**. GitHub Actions tests real SSH/PAM approval flows on Ubuntu, but real Discord Gateway end-to-end behavior, hardware FIDO, and recovery with an enabled production PAM gate require additional testing. Keep an existing administrative SSH session and an out-of-band console before enabling it.
 

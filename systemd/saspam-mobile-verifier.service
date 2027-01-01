@@ -1,12 +1,12 @@
 [Unit]
-Description=DisnanaSASPAM iPhone and FIDO local verifier
+Description=DisnanaSASPAM iPhone local verifier
 
 [Service]
 Type=simple
 User=saspam-verify
 Group=saspam-verify
 EnvironmentFile=/etc/saspam/mobile.env
-ExecStart=/opt/saspam/mobile-venv/bin/python /opt/saspam/mobile/verifier.py --rp ${SASPAM_RP_ID} serve
+ExecStart=/opt/saspam/mobile-venv/bin/python /opt/saspam/mobile/verifier.py
 UMask=0077
 RuntimeDirectory=saspam-verifier
 RuntimeDirectoryMode=0700

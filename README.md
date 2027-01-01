@@ -1,10 +1,10 @@
 # DisnanaSASPAM
 
-**iPhone 0.4**　`sudo saspam iphone` → 12 で接続診断、11 で Tailscale IP の直接HTTPSに切り替えられます。既存環境の経路は自動変更されません。
+**iPhone 0.5 検証版**　このブランチの本体と新規QR登録が必要です。公開済みのbeta.4とは接続できません。
 
 **Bark通知**　`sudo saspam` →「4. Bark / ntfy 通知設定・テスト」→「1. Bark通知設定・端末管理」で、最大8台の通知先、接続元IP・ユーザー名・サーバー名の表示、テスト送信を管理できます。
 
-**iPhone＋YubiKey**　更新後は `sudo saspam` →「10. iPhone連携管理」→「1. 初期セットアップ・端末登録」。[QR登録とハイブリッド承認](docs/iphone-yubikey.md)
+**iPhone＋Face ID**　更新後は `sudo saspam` →「10. iPhone連携管理」→「1. 初期セットアップ・端末登録」。[QR登録とハイブリッド承認](docs/iphone.md)
 
 > **v1.1.0-beta.4** は検証用です。安定版は v1.0.0 です。v1.0.0 の更新メニューと `--latest` もこのベータを選択できます。安定版を維持する場合は `--latest` を使用しないでください。[GitHub Release](https://github.com/disnana/DisnanaSASPAM/releases/tag/v1.1.0-beta.4)
 
@@ -12,7 +12,7 @@
 
 **Disnana Simple Advanced Security PAM** — SSHの公開鍵・FIDO・パスワードによる**一次認証成功後**に、Discordで追加承認を求めるUbuntu向けPAMゲート
 
-[実験機能のiPhone＋YubiKey承認](docs/iphone-yubikey.md)
+[実験機能のiPhone＋Face ID承認](docs/iphone.md)
 
 > **v1.1.0-beta.4 / プレリリース** — 独立したセキュリティ監査は未完了で、**本番SSHサーバーでの運用は推奨しません**。GitHub Actionsでは実際のSSH/PAM承認フローを検証済みですが、FIDO実機・Discord API全体のE2E・PAM有効状態での更新障害復旧には追加検証が必要です。必ず既存の管理用SSHセッションと、SSHに依存しない復旧用コンソールを確保してください
 

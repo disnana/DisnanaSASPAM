@@ -38,4 +38,4 @@ runuser -u saspam-bot -- /opt/saspam/venv/bin/python -c 'import discord; print("
 install -m 0644 "$ROOT/systemd/saspamd.service" /etc/systemd/system/saspamd.service
 install -m 0644 "$ROOT/systemd/saspam-discord.service" /etc/systemd/system/saspam-discord.service
 systemctl daemon-reload
-echo 'Developer build installed, PAM unchanged. Next: sudo saspam setup && sudo saspam doctor && sudo saspam test'
+echo 'Developer build installed, PAM unchanged. Next: sudo saspam iphone (Face ID) or sudo saspam setup (Discord)'

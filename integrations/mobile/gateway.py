@@ -1,20 +1,16 @@
-"""Loopback HTTP adapter. TLS and rate limits are supplied by a reverse proxy."""
-
+"""Bounded native TLS gateway on the configured Tailscale IP."""
+import ipaddress
+import os
+import ssl
+import socketserver
 import json
 import socket
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import BoundedSemaphore
 
 SOCKET = "/run/saspam/mobile.sock"
 MAX_BODY = 7000
-WEB_FILES = {
-    "/mobile/v1/security-key": ("security-key.html", "text/html; charset=utf-8"),
-    "/mobile/v1/security-key.js": ("security-key.js", "text/javascript; charset=utf-8"),
-}
-
-
-class GatewayServer(ThreadingHTTPServer):
+class GatewayServer(socketserver.ThreadingTCPServer):
     def __init__(self, address, handler):
         self.slots = BoundedSemaphore(16)
         super().__init__(address, handler)
@@ -36,79 +32,61 @@ class GatewayServer(ThreadingHTTPServer):
             self.slots.release()
 
 
-class Handler(BaseHTTPRequestHandler):
-    def setup(self):
-        self.request.settimeout(8)
-        super().setup()
-
-    def do_GET(self):
-        asset = WEB_FILES.get(self.path)
-        if asset is None:
-            self.send_error(404)
-            return
-        filename, mime = asset
-        content = Path(__file__).with_name(filename).read_bytes()
-        self.send_response(200)
-        self.send_header("Content-Type", mime)
-        self.send_header("Cache-Control", "no-store")
-        self.send_header("X-Content-Type-Options", "nosniff")
-        self.send_header("Referrer-Policy", "no-referrer")
-        self.send_header("Content-Security-Policy",
-                         "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; "
-                         "frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
-        self.send_header("Content-Length", str(len(content)))
-        self.end_headers()
-        self.wfile.write(content)
-
-    def do_POST(self):
+class Handler(socketserver.StreamRequestHandler):
+    def handle(self):
         try:
-            length = int(self.headers["Content-Length"])
-            if (not 0 < length <= MAX_BODY or self.headers.get("Transfer-Encoding")
-                    or len(self.headers.get_all("Content-Length", [])) != 1):
-                raise ValueError
-            body = json.loads(self.rfile.read(length))
-            if self.path == "/mobile/v1/enroll":
-                request = {"action": "enroll", "body": body}
-            elif self.path == "/mobile/v1/keys/change":
-                request = {"action": "change_key", "body": body}
-            elif self.path == "/mobile/v1/pending":
-                request = {"action": "pending", "pair_id": body["pair_id"], "token": body["token"]}
-            elif self.path == "/mobile/v1/approve":
-                request = {"action": "approve", "request_id": body["request_id"], "proof": body["proof"]}
-            else:
-                self.send_error(404)
+            line = self.rfile.readline(MAX_BODY)
+            if not line.endswith(b"\n"):
                 return
-            frame = json.dumps(request, ensure_ascii=False, separators=(",", ":")).encode() + b"\n"
-            if len(frame) >= 8000:
-                raise ValueError
-        except (TypeError, ValueError, KeyError, OSError):
-            self.send_error(400)
-            return
-
-        try:
+            command = json.loads(line)
+            if command["action"] not in ("pending","enroll","approve","deny"):
+                return
             with socket.socket(socket.AF_UNIX) as stream:
                 stream.settimeout(6)
                 stream.connect(SOCKET)
-                stream.sendall(frame)
+                stream.sendall(line)
                 with stream.makefile("rb") as response:
                     raw = response.readline(65536)
-            if not raw.endswith(b"\n"):
-                raise ValueError
-            reply = json.loads(raw)
-        except (OSError, ValueError):
-            self.send_error(503)
+            if raw.endswith(b"\n"):
+                self.wfile.write(raw)
+        except (OSError, ValueError, TypeError, KeyError):
             return
-        self.send_response(200 if reply["ok"] else 403)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Cache-Control", "no-store")
-        self.send_header("Content-Length", str(len(raw)))
-        self.end_headers()
-        self.wfile.write(raw)
 
-    def log_message(self, format_string, *args):
-        # Never log URLs, invitation contents, tokens or approval credentials.
-        pass
+
+def context(folder):
+    tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    tls.minimum_version = ssl.TLSVersion.TLSv1_3
+    tls.load_cert_chain(folder / "server.pem")
+    return tls
+
+
+class Direct(GatewayServer):
+    def __init__(self, address, tls, port=443, interface="tailscale0"):
+        self.tls = tls
+        self.interface = interface
+        self.address_family = socket.AF_INET6 if ":" in address else socket.AF_INET
+        super().__init__((address, port), Handler)
+
+    def server_bind(self):
+        self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, self.interface.encode() + b"\0")
+        if self.address_family == socket.AF_INET6:
+            self.socket.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
+        self.socket.bind(self.server_address)
+        self.server_address = self.socket.getsockname()
+        self.server_name, self.server_port = self.server_address[:2]
+
+    def finish_request(self, request, client_address):
+        # Handshake inside the bounded worker, not on the accept loop.
+        request.settimeout(8)
+        try:
+            with self.tls.wrap_socket(request, server_side=True) as stream:
+                super().finish_request(stream, client_address)
+        except OSError:
+            pass
 
 
 if __name__ == "__main__":
-    GatewayServer(("127.0.0.1", 8786), Handler).serve_forever()
+    ip = ipaddress.IPv4Address(os.environ["SASPAM_IP"])
+    if ip not in ipaddress.ip_network("100.64.0.0/10"):
+        raise SystemExit("Tailscale IPv4 required")
+    Direct(str(ip), context(Path(os.environ["CREDENTIALS_DIRECTORY"]))).serve_forever()

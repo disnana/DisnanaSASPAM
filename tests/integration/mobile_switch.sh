@@ -10,7 +10,15 @@ sudo install -d /etc/systemd/system/saspam-discord.service.d
 # Keep the Discord unit lifecycle but never connect the CI fixture to Discord.
 printf '[Service]\nExecStart=\nExecStart=/bin/sleep 240\n' |
   sudo tee /etc/systemd/system/saspam-discord.service.d/test.conf >/dev/null
-echo SASPAM_RP_ID=approval.example.org | sudo tee /etc/saspam/mobile.env >/dev/null
+sudo ip link add tailscale0 type dummy
+sudo ip address add 100.88.44.11/32 dev tailscale0
+sudo ip link set tailscale0 up
+trap 'sudo ip link del tailscale0' EXIT
+sudo install -d -m700 /etc/saspam/native
+sudo openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj /CN=SASPAM -days 1 -keyout /etc/saspam/native/key -out /etc/saspam/native/cert
+sudo bash -c 'umask 077; cat /etc/saspam/native/{cert,key} >/etc/saspam/native/server.pem'
+pin=$(sudo openssl x509 -in /etc/saspam/native/cert -outform DER | openssl dgst -sha256 -binary | openssl base64 -A | tr '+/' '-_' | tr -d '=')
+printf 'SASPAM_IP=100.88.44.11\nSASPAM_PIN=%s\n' "$pin" | sudo tee /etc/saspam/mobile.env >/dev/null
 sudo systemctl daemon-reload
 sudo systemctl enable --now saspamd saspam-discord
 sleep 2
@@ -22,12 +30,12 @@ sudo saspam config set approval iphone --ack-recovery >"$RUNNER_TEMP/trial.log" 
 trial=$!
 for i in {1..30}; do
   if sudo test -S /run/saspam/mobile.sock && sudo test -S /run/saspam-verifier/verify.sock &&
-     curl -fsS http://127.0.0.1:8786/mobile/v1/security-key >/dev/null; then break; fi
+     sudo ss -lnt | grep -q '100.88.44.11.*:443'; then break; fi
   sleep 0.25
 done
 sudo test -S /run/saspam/mobile.sock
 sudo test -S /run/saspam-verifier/verify.sock
-curl -fsS http://127.0.0.1:8786/mobile/v1/security-key >/dev/null
+sudo ss -lnt | grep -q '100.88.44.11.*:443'
 sudo saspam config show | grep -Fx 'SSH approval: iphone'
 if wait "$trial"; then echo 'Unexpected success with no enrolled phone'; exit 1; fi
 cat "$RUNNER_TEMP/trial.log"

@@ -33,6 +33,9 @@ def pair(registry, user, initial):
     if method not in ("1", "2", "3"):
         raise ValueError("Unknown format")
     invite = registry.invite(actor, users)
+    import socket
+    name = re.sub(r"[^a-zA-Z0-9._-]", "-", socket.gethostname())[:100] or "SASPAM"
+    invite.update(ip=registry.ip,port=443,name=name)
     pair_id = invite["pair_id"]
     active = False
     try:
@@ -49,7 +52,7 @@ def pair(registry, user, initial):
             if cols and cols < code.modules_count + 8:
                 input(tr("端末を広げてEnter ", "Widen terminal then press Enter "))
             code.print_ascii(invert=method == "1")
-        input(tr("iPhoneでFace ID・YubiKey登録が終わったらEnter ", "Press Enter after registering with Face ID and YubiKey "))
+        input(tr("iPhoneでFace ID登録が終わったらEnter ", "Press Enter after registering with Face ID "))
         with registry.connect() as db:
             row = db.execute("SELECT fingerprint FROM pairs WHERE id=? AND state='pending' AND expires>?",
                              (pair_id, int(time.time()))).fetchone()
@@ -72,21 +75,17 @@ def main():
     sys.path.insert(0, "/opt/saspam/mobile")
     from verifier import Registry
     os.umask(0o077)
-    op, _, host, user = sys.argv[1:]
-    registry = Registry("/var/lib/saspam-verifier/pairs.sqlite3", host)
+    op, _, pin, user, ip = sys.argv[1:]
+    registry = Registry("/var/lib/saspam-verifier/native.sqlite3", pin)
     if op in ("pair", "first"):
+        registry.ip = ip
         return pair(registry, user, op == "first")
     items = [r for r in registry.pairs() if r["state"] == "active"]
-    device = select(items)
-    keys = [k for k in registry.list_keys(device["id"]) if k["active"]]
-    if op == "keys":
-        for k in keys:
-            print(json.dumps(k, ensure_ascii=True))
-    elif op == "revoke-key":
-        key = select(keys)
-        if input(tr("この鍵を失効するには revoke > ", "Type revoke to disable key > ")) == "revoke":
-            registry.revoke_key(device["id"], key["id"])
+    if op == "list":
+        for item in items:
+            print(json.dumps(item,ensure_ascii=True))
     elif op == "revoke":
+        device = select(items)
         print(tr("必要な端末を失効するとログインできなくなります。復旧手段を確認してください。",
                  "Revoking a required device can lock you out. Verify recovery access."))
         if input(tr("端末を失効するには登録IDを入力 > ", "Enter registration ID to revoke > ")).strip() == device["id"]:

@@ -156,7 +156,7 @@ fn setup() -> Result<(), String> {
         return Err("disable SASPAM before changing its configuration; preserve a recovery session".into());
     }
     if mobile_required() {
-        return Err("iPhone + YubiKey mode is configured; see docs/iphone-yubikey.md for enrollment and configuration".into());
+        return Err("iPhone + Face ID mode is configured; see docs/iphone.md for enrollment and configuration".into());
     }
     let lang=interactive::initial_language(&settings::current_language())?;
     println!("{}",interactive::t(&lang,"SASPAM初期設定 — Discord承認・通知の設定","SASPAM setup — Discord approval and notifications"));
@@ -321,8 +321,8 @@ fn test_login() -> Result<(), String> {
             tr("DiscordとiPhoneの両方で承認してください","Approve on both Discord and iPhone")
         } else { tr("DiscordまたはiPhoneで承認してください","Approve on Discord or iPhone") });
     } else if mobile_required() {
-        println!("{}", tr("iPhoneアプリを更新し、SASPAM-CLI-TESTをYubiKeyで承認してください（PAM設定は変更しません）",
-                          "Refresh the iPhone app and approve SASPAM-CLI-TEST with your security key. PAM is unchanged."));
+        println!("{}", tr("iPhoneアプリを更新し、SASPAM-CLI-TESTをFace IDで承認してください（PAM設定は変更しません）",
+                          "Refresh the iPhone app and approve SASPAM-CLI-TEST with Face ID. PAM is unchanged."));
     } else {
         println!("{}",tr("Discord承認テストを開始します（PAM設定は変更しません）","Testing Discord approval without changing PAM"));
         println!("{}",tr("Discordの承認メッセージから「承認」または「拒否」を選んでください","Choose Approve or Deny in the Discord message"));

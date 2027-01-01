@@ -48,7 +48,6 @@ jobs:
           python -m pip install -r integrations/mobile/requirements.txt
           python -m unittest discover -s integrations/mobile -p 'test_*.py' -v
           python -m py_compile integrations/mobile/gateway.py
-          node --check integrations/mobile/security-key.js
           bash -n scripts/install-mobile-from-build.sh
           bash -n ios/build-unsigned-ipa.sh
       - name: Syntax checks

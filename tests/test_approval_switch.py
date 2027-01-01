@@ -20,7 +20,7 @@ class ApprovalSwitch(unittest.TestCase):
         self.cfg.write_text("original\n")
         self.env = self.cfg.with_name("discord.env")
         self.env.write_text("# retained\n")
-        self.cfg.with_name("mobile.env").write_text("SASPAM_RP_ID=test.example.org\n")
+        self.cfg.with_name("mobile.env").write_text("SASPAM_PIN=test\n")
         self.command("opt/saspam/mobile-venv/bin/python", "exit 0")
         self.command("usr/local/bin/saspamd", 'exit "$CHECK"')
         self.command("usr/local/bin/saspam", 'exit "$TEST"')

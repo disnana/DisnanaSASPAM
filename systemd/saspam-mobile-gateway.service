@@ -1,9 +1,13 @@
 [Unit]
-Description=DisnanaSASPAM loopback iPhone approval gateway
-After=saspamd.service saspam-mobile-verifier.service
+Description=DisnanaSASPAM native iPhone approval gateway
+After=tailscaled.service saspamd.service saspam-mobile-verifier.service
 
 [Service]
 Type=simple
+EnvironmentFile=/etc/saspam/mobile.env
+LoadCredential=server.pem:/etc/saspam/native/server.pem
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
 User=saspam-mobile
 Group=saspam-mobile
 ExecStart=/usr/bin/python3 /opt/saspam/mobile/gateway.py

@@ -9,6 +9,7 @@ systemctl disable --now saspam-direct-renew.timer 2>/dev/null || :
 systemctl stop saspam-direct-renew.service 2>/dev/null || :
 rm -f /etc/systemd/system/saspam-direct-renew.{service,timer} /etc/systemd/system/saspam-mobile-gateway.service.d/70-saspam-direct.conf
 rm -f /opt/saspam/mobile/direct_tls.py /etc/saspam/direct-https/renew_tls.py
+rm -f /opt/saspam/mobile/{gateway.py,verifier.py,requirements.txt,security-key.html,security-key.js}
 systemctl disable --now saspam-mobile-gateway.service saspam-mobile-verifier.service 2>/dev/null || :
 rm -f /etc/systemd/system/saspam-mobile-gateway.service /etc/systemd/system/saspam-mobile-verifier.service
 systemctl disable --now saspam-discord.service saspamd.service 2>/dev/null || :

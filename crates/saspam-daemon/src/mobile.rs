@@ -26,7 +26,7 @@ impl Default for Config {
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 enum Command {
     Enroll { body: Value },
-    ChangeKey { body: Value },
+    Deny { request_id: String, proof: Value },
     Pending { pair_id: String, token: String },
     Approve { request_id: String, proof: Value },
 }
@@ -51,12 +51,10 @@ async fn verify(uid: u32, command: Value) -> io::Result<Value> {
 }
 
 async fn dispatch(state: &State, uid: u32, command: Command) -> Result<Value, ()> {
+    let deny = matches!(&command, Command::Deny { .. });
     match command {
         Command::Enroll { body } => {
             verify(uid, json!({"action": "enroll", "body": body})).await.map_err(|_| ())
-        }
-        Command::ChangeKey { body } => {
-            verify(uid, json!({"action": "change_key", "body": body})).await.map_err(|_| ())
         }
         Command::Pending { pair_id, token } => {
             let pending = state.mobile_pending().await;
@@ -70,10 +68,9 @@ async fn dispatch(state: &State, uid: u32, command: Command) -> Result<Value, ()
                 .filter(|r| users.iter().any(|user| user.as_str() == Some(&r.user))
                     && !completed.iter().any(|id| id.as_str() == Some(&r.request_id)))
                 .collect();
-            Ok(json!({"ok": true, "requests": requests, "keys": allowed["keys"],
-                      "key_version": allowed["key_version"], "key_deadline": allowed["key_deadline"]}))
+            Ok(json!({"ok": true, "requests": requests}))
         }
-        Command::Approve { request_id, proof } => {
+        Command::Approve { request_id, proof } | Command::Deny { request_id, proof } => {
             let request = state.get(&request_id).await.ok_or(())?;
             if request.status != Status::Pending || request.expires_unix <= unix_now() {
                 return Err(());
@@ -81,9 +78,11 @@ async fn dispatch(state: &State, uid: u32, command: Command) -> Result<Value, ()
             // The verifier receives the daemon's own request, including its real
             // SSH user, source and deadline. The adapter cannot supply these.
             let required = state.config.mobile.approvers;
-            let verified = verify(uid, json!({"action": "verify", "request": request, "proof": proof,
+            let action = if deny { "deny" } else { "approve" };
+            let verified = verify(uid, json!({"action": "verify", "decision": action, "request": request, "proof": proof,
                                               "required_approvers": required})).await.map_err(|_| ())?;
-            if required == 2 {
+            if verified["decision"] != action { return Err(()); }
+            if required == 2 && !deny {
                 match verified["complete"].as_bool() {
                     Some(false) => return Ok(json!(status_reply(Status::Pending))),
                     Some(true) => {}
@@ -91,7 +90,7 @@ async fn dispatch(state: &State, uid: u32, command: Command) -> Result<Value, ()
                 }
             }
             let actor = verified["actor"].as_str().ok_or(())?;
-            let status = state.resolve(&request_id, Decision::Approve, actor).await.map_err(|_| ())?;
+            let status = state.resolve(&request_id, if deny { Decision::Deny } else { Decision::Approve }, actor).await.map_err(|_| ())?;
             Ok(json!(status_reply(status)))
         }
     }

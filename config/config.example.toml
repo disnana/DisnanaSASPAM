@@ -32,12 +32,11 @@ include_user = false
 include_server = false
 
 [mobile]
-# Experimental iPhone + WebAuthn approval. Each phone vote uses both factors
-# and requires the separate local verifier and HTTPS adapter.
+# Native iPhone approval uses a device signature and a pinned TLS connection.
 required = false
 # Set to 2 for two separately enrolled approver identities.
 approvers = 1
 # Choose the mode with sudo saspam > iPhone management. "both" and
 # "either" need Discord enabled, required=true and approvers=1.
-# "either" permits Discord alone without a phone or security key.
+# "either" permits Discord alone without a phone.
 hybrid = "off"

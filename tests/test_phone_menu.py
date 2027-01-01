@@ -9,38 +9,29 @@ SOURCE = Path(__file__).resolve().parents[1] / "crates/saspam-cli/src/phone_admi
 spec = importlib.util.spec_from_file_location("phone_admin", SOURCE)
 admin = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(admin)
-HOST = "server.tail-test.ts.net"
-ROUTE = {"TCP": {"443": {"HTTPS": True}}, "Web": {HOST+":443": {"Handlers": {"/": {"Proxy": admin.TARGET}}}}}
-
 
 class PhoneMenu(unittest.TestCase):
-    def test_conflicting_routes_and_funnel_never_overwritten(self):
-        self.assertTrue(admin.serve_needed({}, HOST))
-        self.assertFalse(admin.serve_needed(ROUTE, HOST))
-        for conf in [{"TCP": {"443": {}}}, {"Web": {HOST+":443": {"Handlers": {"/": {"Proxy": "http://127.0.0.1:3000"}}}}},
-                     {"AllowFunnel": {HOST+":443": True}}, {"Web": {"other:443": {}}}]:
-            with self.assertRaises(ValueError):
-                admin.serve_needed(conf, HOST)
-
-    def test_approved_serve_config_is_idempotent(self):
-        with tempfile.TemporaryDirectory() as tmp, patch.object(admin, "ENV", Path(tmp)/"mobile.env"), \
+    def test_native_setup(self):
+        from unittest.mock import Mock
+        import subprocess
+        original = subprocess.run
+        with tempfile.TemporaryDirectory() as tmp, patch.multiple(admin, ENV=Path(tmp)/"mobile.env", DIRECT=Path(tmp)/"native"), \
                 patch.object(admin.shutil, "which", return_value="/usr/bin/tailscale"), \
-                patch.object(admin.subprocess, "run") as systemctl, patch.object(admin, "run") as run, \
-                patch("builtins.input", return_value="yes"):
-            systemctl.return_value.returncode = 0
-            state = json.dumps({"BackendState":"Running","Self":{"DNSName":HOST+"."}})
-            run.side_effect = [state, "{}", None, json.dumps(ROUTE), state, json.dumps(ROUTE)]
-            admin.configure()
-            self.assertEqual(admin.ENV.read_text(), "SASPAM_RP_ID="+HOST+"\n")
-            admin.configure()
-            self.assertEqual(sum("--bg" in c.args for c in run.call_args_list), 1)
-            admin.ENV.write_text("SASPAM_RP_ID=old.example.org\n")
-            run.side_effect = [state]
-            with self.assertRaises(ValueError):
+                patch.object(admin, "addresses", return_value=["100.66.20.1"]), patch("builtins.input",return_value="yes"):
+            routes = {"TCP":{"443":{}}}
+            def fake(args,**kwargs):
+                if args[0]=="systemctl":
+                    return Mock(returncode=int(args[-1]!="tailscaled"))
+                if args[0]=="tailscale":
+                    return Mock(stdout=json.dumps(routes if args[1]=="serve" else {"BackendState":"Running"}))
+                return original(args,**kwargs)
+            with patch.object(admin.subprocess,"run",side_effect=fake):
+                with self.assertRaises(ValueError): admin.configure()
+                self.assertFalse(admin.ENV.exists())
+                routes.clear()
                 admin.configure()
-            self.assertEqual(admin.current(),"old.example.org")
-
-    def test_invalid_hostname_is_rejected(self):
-        for name in ("https://a.ts.net", "a.ts.net:443", "a.ts.net\nANOTHER=1", "127.0.0.1", "a..ts.net"):
-            with self.assertRaises(ValueError):
-                admin.hostname(name)
+                before = admin.ENV.read_text()
+                self.assertIn("SASPAM_IP=100.66.20.1",before)
+                self.assertIn("SASPAM_PIN=",before)
+                admin.configure()
+                self.assertEqual(before,admin.ENV.read_text())

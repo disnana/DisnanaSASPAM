@@ -43,7 +43,7 @@ try:
         assert Path("/run/saspam/bot.sock").is_socket()
         expect("許可するSSH", "\r")
         expect("QR（暗い背景）", "1\r")
-        qr = expect("YubiKey登録が終わったら", "\r")
+        qr = expect("Face ID登録が終わったら", "\r")
         assert "█".encode() in qr
         expect("未登録または期限切れ")
         expect("Enterでメニュー")

@@ -43,11 +43,11 @@ jobs:
           cargo build --locked --release --workspace
       - name: Real PTY CLI menu regression
         run: python3 tests/integration/cli_pty.py target/release/saspam
-      - name: Check direct HTTPS and Serve configuration
+      - name: Check native TLS and mobile configuration
         run: |
-          python3 -m unittest discover -s tests -p test_direct_https.py
+          python3 -m unittest discover -s tests -p test_native_tls.py
           python3 -m unittest discover -s tests -p test_phone_menu.py
-          sudo bash tests/integration/direct_https.sh
+          sudo bash tests/integration/native_tls.sh
       - name: Real SSH login approval/denial regression (amd64)
         if: matrix.arch == 'amd64'
         run: bash tests/integration/ssh_roundtrip.sh
@@ -92,7 +92,7 @@ jobs:
           persist-credentials: false
       - name: Verify links and build unsigned IPA
         run: |
-          swiftc ios/DisnanaApproval/PresentationReadiness.swift ios/DisnanaApproval/ApprovalLink.swift ios/ApprovalLinkTests.swift -o "$RUNNER_TEMP/check-links"
+          swiftc ios/DisnanaApproval/ApprovalLink.swift ios/ApprovalLinkTests.swift -o "$RUNNER_TEMP/check-links"
           "$RUNNER_TEMP/check-links"
           bash ios/build-unsigned-ipa.sh
       - uses: actions/upload-artifact@v4
@@ -160,8 +160,8 @@ jobs:
           # Ubuntu packaged OpenSSH is never patched by supported Releases.
           MOBILE_ASSET="mobile-approval-${TAG}.tar.gz"
           tar -czf "$MOBILE_ASSET" -C .. scripts/install-mobile-from-build.sh \
-            integrations/mobile/{gateway.py,verifier.py,requirements.txt,security-key.html,security-key.js} \
-            systemd/saspam-mobile-{gateway,verifier}.service docs/iphone-yubikey.md
+            integrations/mobile/{gateway.py,verifier.py,requirements.txt} \
+            systemd/saspam-mobile-{gateway,verifier}.service docs/iphone.md
           sha256sum DisnanaApproval.ipa saspam-*.tar.gz "$AUDIT_ASSET" "$MOBILE_ASSET" > SHA256SUMS
           args=(--title "DisnanaSASPAM $TAG" --notes-file ../release/beta-4.md)
           if [[ "$TAG" == *-* ]]; then args+=(--prerelease); fi
