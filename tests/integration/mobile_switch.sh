@@ -4,7 +4,8 @@ set -Eeuo pipefail
 [[ ${GITHUB_ACTIONS:-} == true && ${TEST_RUNNER_KIND:-} == github-hosted ]]
 if grep -q pam_saspam /etc/pam.d/sshd; then exit 1; fi
 sudo grep -qx 'server_name = "CI-SSH-POSTAUTH"' /etc/saspam/config.toml
-sudo bash scripts/install-mobile-from-build.sh
+# Exercise the same embedded installer as the interactive menu.
+sudo python3 tests/integration/phone_menu.py
 sudo install -d /etc/systemd/system/saspam-discord.service.d
 # Keep the Discord unit lifecycle but never connect the CI fixture to Discord.
 printf '[Service]\nExecStart=\nExecStart=/bin/sleep 240\n' |
@@ -37,4 +38,8 @@ sudo saspam config show | grep -Fx 'SSH approval: discord'
 for unit in saspam-mobile-verifier saspam-mobile-gateway; do
   if systemctl is-active --quiet "$unit" || systemctl is-enabled --quiet "$unit"; then exit 1; fi
 done
+# Check hybrid sockets, a real one-time QR and cancellation rollback.
+sudo python3 tests/integration/phone_menu.py pair
+echo "$before" | sudo sha256sum -c -
+sudo saspam doctor
 sudo systemctl disable --now saspam-discord saspamd

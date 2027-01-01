@@ -267,13 +267,13 @@ pub fn main_menu() -> Result<(), String> {
     loop {
         let language = crate::settings::current_language();
         let entries = if language == "en" {
-            vec!["Partial settings / language", "Status", "Test SSH approval", "Test ntfy or Bark", "Diagnostics", "Enable SSH protection", "Disable SSH protection", "Check SSH hardening", "Update / downgrade", "Exit"]
+            vec!["Partial settings / language", "Status", "Test SSH approval", "Test ntfy or Bark", "Diagnostics", "Enable SSH protection", "Disable SSH protection", "Check SSH hardening", "Update / downgrade", "iPhone management", "Exit"]
         } else {
-            vec!["部分設定・言語切替", "状態確認", "SSH承認テスト", "ntfy / Bark通知テスト", "診断", "SSH保護を有効化", "SSH保護を解除", "SSH攻撃対策を診断", "更新・ダウングレード", "終了"]
+            vec!["部分設定・言語切替", "状態確認", "SSH承認テスト", "ntfy / Bark通知テスト", "診断", "SSH保護を有効化", "SSH保護を解除", "SSH攻撃対策を診断", "更新・ダウングレード", "iPhone連携管理", "終了"]
         }.into_iter().map(str::to_string).collect::<Vec<_>>();
         let Some(choice)=choose(t(&language,"メインメニュー","Main menu"),&entries,selected,&language)? else { return Ok(()); };
         selected=choice;
-        if choice==9 { return Ok(()); }
+        if choice==10 { return Ok(()); }
         // Never instantly redraw over diagnostics, status or an error message.
         let result:Result<(),String>=match choice {
             0 => crate::settings::config_menu(),
@@ -295,12 +295,13 @@ pub fn main_menu() -> Result<(), String> {
             }
             7 => crate::security(&["audit".into()]),
             8 => crate::update_version(&[]),
+            9 => crate::phone::menu(),
             _ => Ok(()),
         };
         if let Err(err)=result {
             eprintln!("\n\x1b[31m[ERROR]\x1b[0m {err}");
         }
-        if choice!=0 { pause_result(&language)?; }
+        if choice!=0 && choice!=9 { pause_result(&language)?; }
     }
 }
 

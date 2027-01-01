@@ -22,7 +22,13 @@ else
     echo 'Install the mobile services and configure mobile.env first.' >&2; exit 1;
   }
   next=(saspam-mobile-verifier saspam-mobile-gateway)
-  previous=(saspam-discord)
+  if [[ $mode == both || $mode == either ]]; then
+    [[ -s /etc/saspam/discord.env ]] || { echo 'Missing discord.env' >&2; exit 1; }
+    next+=(saspam-discord)
+    previous=()
+  else
+    previous=(saspam-discord)
+  fi
 fi
 for service in "${next[@]}"; do systemctl cat "$service" >/dev/null; done
 for service in saspamd saspam-discord saspam-mobile-verifier saspam-mobile-gateway; do
@@ -68,7 +74,10 @@ systemctl enable "${next[@]}"
 systemctl restart "${next[@]}"
 sleep 2
 exec 9>&-
-if [[ $mode != discord && $2 == enroll ]]; then
+if [[ $mode != discord && $2 == wizard ]]; then
+  echo '6分以内に登録し、承認テストを行ってください / Complete pairing within 6 minutes.'
+  timeout --foreground -k 5 360 /usr/local/bin/saspam pair-in-trial </dev/tty
+elif [[ $mode != discord && $2 == enroll ]]; then
   echo '別の管理端末で登録と有効化を完了し、6分以内に test と入力してください。'
   echo 'Finish enrollment and activation in a second console, then enter test within 6 minutes.'
   read -rt 360 answer </dev/tty && [[ $answer == test ]] || exit 1

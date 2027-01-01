@@ -52,10 +52,12 @@ impl Config {
         if !matches!(config.mobile.approvers, 1 | 2) || (!config.mobile.required && config.mobile.approvers != 1) {
             return Err("mobile approvers must be 1 or 2; 2 requires mobile approval".into());
         }
-        if config.mobile.required && config.discord.enabled {
-            return Err("mobile approval requires discord.enabled = false".into());
+        match config.mobile.hybrid.as_str() {
+            "off" if config.mobile.required != config.discord.enabled => {}
+            "both" | "either" if config.mobile.required && config.discord.enabled && config.mobile.approvers == 1 => {}
+            _ => return Err("invalid combination of Discord, mobile and hybrid settings".into()),
         }
-        if !config.mobile.required {
+        if config.discord.enabled {
             if !config.discord.enabled || !snowflake(&config.discord.guild_id) || !snowflake(&config.discord.channel_id)
                 || config.discord.allowed_role_ids.is_empty() || config.discord.allowed_role_ids.len() > 32
                 || config.discord.allowed_role_ids.iter().any(|id| !snowflake(id) || id == &config.discord.guild_id) {
@@ -84,7 +86,9 @@ fn valid_topic(topic: &str) -> bool { (24..=64).contains(&topic.len()) && topic.
 fn hostname() -> String { fs::read_to_string("/etc/hostname").unwrap_or_else(|_| "unknown".into()).trim().to_string() }
 fn unix_now() -> u64 { SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs() }
 
-struct Entry { request: PendingRequest, tx: watch::Sender<Status> }
+#[derive(Clone, Copy, PartialEq)]
+enum Channel { Discord, Phone }
+struct Entry { first: Option<Channel>, request: PendingRequest, tx: watch::Sender<Status> }
 struct State { entries: Mutex<HashMap<String, Entry>>, config: Config, http: reqwest::Client }
 
 fn log_event(event: &str, r: &PendingRequest) {
@@ -111,11 +115,11 @@ impl State {
             expires_unix: now + self.config.general.timeout_seconds, status: Status::Pending, actor_id: None,
         };
         log_event("created", &request);
-        guard.insert(request.request_id.clone(), Entry { request: request.clone(), tx });
+        guard.insert(request.request_id.clone(), Entry { first: None, request: request.clone(), tx });
         Ok((request, rx))
     }
     async fn finish(&self, id: &str, decision: Decision, actor: &str, guild_id: &str, channel_id: &str, role_ids: &[String]) -> Result<Status, String> {
-        if self.config.mobile.required {
+        if !self.config.discord.enabled || (self.config.mobile.required && self.config.mobile.hybrid == "off") {
             return Err("this coordinator requires iPhone and FIDO approval".into());
         }
         // The Discord adapter checks the authenticated member's roles and channel
@@ -128,9 +132,13 @@ impl State {
             || !role_ids.iter().any(|r| self.config.discord.allowed_role_ids.contains(r)) {
             return Err("actor lacks an allowed Discord approval role".into());
         }
-        self.resolve(id, decision, actor).await
+        self.vote(id, decision, actor, Channel::Discord).await
     }
     async fn resolve(&self, id: &str, decision: Decision, actor: &str) -> Result<Status, String> {
+        if !self.config.mobile.required { return Err("mobile approval disabled".into()); }
+        self.vote(id, decision, actor, Channel::Phone).await
+    }
+    async fn vote(&self, id: &str, decision: Decision, actor: &str, channel: Channel) -> Result<Status, String> {
         let mut guard = self.entries.lock().await;
         let entry = guard.get_mut(id).ok_or_else(|| "unknown request".to_string())?;
         if entry.request.status != Status::Pending { return Err("request already resolved".into()); }
@@ -139,6 +147,18 @@ impl State {
             entry.tx.send_replace(Status::Expired);
             log_event("expired", &entry.request);
             return Err("request expired".into());
+        }
+        if self.config.mobile.hybrid == "both" && matches!(decision, Decision::Approve) {
+            match entry.first {
+                Some(previous) if previous == channel => return Err("channel already approved".into()),
+                None => {
+                    entry.first = Some(channel);
+                    entry.request.actor_id = Some(actor.to_owned());
+                    log_event("partial", &entry.request);
+                    return Ok(Status::Pending);
+                }
+                _ => {}
+            }
         }
         let status = match decision { Decision::Approve => Status::Approved, Decision::Deny => Status::Denied };
         entry.request.status = status.clone();
@@ -158,6 +178,12 @@ impl State {
     }
     async fn get(&self, id: &str) -> Option<PendingRequest> {
         self.entries.lock().await.get(id).map(|e| e.request.clone())
+    }
+    async fn mobile_pending(&self) -> Vec<PendingRequest> {
+        let now = unix_now();
+        self.entries.lock().await.values()
+            .filter(|v| v.first != Some(Channel::Phone) && v.request.status == Status::Pending && v.request.expires_unix > now)
+            .map(|v| v.request.clone()).collect()
     }
     async fn list_pending(&self) -> Vec<PendingRequest> {
         let now = unix_now();
@@ -399,7 +425,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if args.iter().any(|arg| arg == "--check-config") {
         // Configuration-only validation; no sockets or background services started.
         println!("DisnanaSASPAM config valid (language={})", config.general.language);
-        if config.mobile.required { println!("approval=mobile-v1"); }
+        if config.mobile.hybrid != "off" { println!("approval=hybrid-{}", config.mobile.hybrid); }
+        else if config.mobile.required { println!("approval=mobile-v1"); }
         return Ok(());
     }
     let mobile_required = config.mobile.required;
@@ -414,22 +441,31 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     } else {
         None
     };
+    let hybrid = config.mobile.hybrid != "off";
+    let bot_uid = if hybrid {
+        let uid = named_uid("saspam-bot")?;
+        if uid == 0 || uid == adapter_uid || Some(uid) == verifier_uid {
+            return Err("Discord must run under a separate unprivileged account".into());
+        }
+        Some(uid)
+    } else { None };
     // A shared HTTP client avoids repeated TLS root-store and connection-pool setup.
     let http = reqwest::Client::builder().timeout(Duration::from_secs(6))
         .redirect(reqwest::redirect::Policy::none()).build()?;
     let state = Arc::new(State { entries: Mutex::new(HashMap::new()), config, http });
     fs::create_dir_all("/run/saspam")?;
-    // Only the selected adapter needs traverse rights; PAM stays root-only.
+    // Hybrid permits traversal only. Socket groups and peer UIDs remain separate.
     let group_name = CString::new(adapter)?;
     let group = unsafe { libc::getgrnam(group_name.as_ptr()) };
     if group.is_null() { return Err(format!("{adapter} group is missing").into()); }
     let gid = unsafe { (*group).gr_gid };
     let run_dir = CString::new("/run/saspam")?;
     if unsafe { libc::chown(run_dir.as_ptr(), 0, gid) } != 0 { return Err(io::Error::last_os_error().into()); }
-    fs::set_permissions("/run/saspam", fs::Permissions::from_mode(0o750))?;
+    fs::set_permissions("/run/saspam", fs::Permissions::from_mode(if hybrid { 0o751 } else { 0o750 }))?;
     let pam = listen_secure(Path::new(PAM_SOCKET), 0o600, None)?;
     let adapter_socket = if mobile_required { mobile::SOCKET } else { BOT_SOCKET };
     let adapter_listener = listen_secure(Path::new(adapter_socket), 0o660, Some(adapter))?;
+    let secondary = if hybrid { Some(listen_secure(Path::new(BOT_SOCKET), 0o660, Some("saspam-bot"))?) } else { None };
     eprintln!("saspamd ready; PAM gate: sshd/account only; timeout={}s", state.config.general.timeout_seconds);
     loop {
         tokio::select! {
@@ -438,6 +474,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 if peer_uid(&stream).ok() == Some(0) {
                     tokio::spawn(handle_pam(stream, state.clone()));
                 } else { eprintln!("saspam rejected unprivileged PAM socket peer"); }
+            }
+            result = async { secondary.as_ref().unwrap().accept().await }, if secondary.is_some() => {
+                let (stream, _) = result?;
+                if matches!(peer_uid(&stream), Ok(uid) if Some(uid) == bot_uid || uid == 0) {
+                    tokio::spawn(handle_bot(stream, state.clone()));
+                }
             }
             result = adapter_listener.accept() => {
                 let (stream, _) = result?;
@@ -528,6 +570,32 @@ allowed_role_ids = ["333333333333333333"]
         );
         assert_ne!(first.is_ok(), second.is_ok());
         assert_eq!(*receiver.borrow(), Status::Approved);
+    }
+    #[tokio::test]
+    async fn hybrid_votes_are_bound_to_request_and_channel() {
+        for mode in ["both", "either"] {
+            for first in [Channel::Discord, Channel::Phone] {
+                let mut s = state();
+                s.config.mobile.required = true;
+                s.config.mobile.hybrid = mode.into();
+                let other = if first == Channel::Phone { Channel::Discord } else { Channel::Phone };
+                for deny in [true, false] {
+                    let (r, rx) = s.create("alice".into(), "sshd".into(), "192.0.2.1".into(), vec![]).await.unwrap();
+                    let id = &r.request_id;
+                    let result = s.vote(id, Decision::Approve, "a", first).await.unwrap();
+                    if mode == "both" {
+                        assert_eq!(result, Status::Pending);
+                        assert_eq!(*rx.borrow(), Status::Pending);
+                        assert!(s.vote(id, Decision::Approve, "b", first).await.is_err());
+                        assert_eq!(s.mobile_pending().await.len(), usize::from(first != Channel::Phone));
+                        let decision = if deny { Decision::Deny } else { Decision::Approve };
+                        s.vote(id, decision, "b", other).await.unwrap();
+                    }
+                    assert_eq!(*rx.borrow(), if deny && mode == "both" { Status::Denied } else { Status::Approved });
+                    assert!(s.vote(id, Decision::Approve, "c", other).await.is_err());
+                }
+            }
+        }
     }
     #[tokio::test]
     async fn max_concurrent_requests_are_bounded() {

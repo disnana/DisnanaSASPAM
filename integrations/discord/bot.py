@@ -88,6 +88,12 @@ def embed(req: dict[str, Any], language: str = "ja", auth_mode: str = "off") -> 
         "denied": ("**拒否済み** — このログインは許可されません", "**Denied** — This login was rejected"),
         "expired": ("**期限切れ** — 承認されなかったためログインを拒否しました", "**Expired** — No approval was received"),
     }
+    if status == "pending" and req.get("actor_id"):
+        descriptions["pending"] = (
+            ("iPhone承認済み。Discordで承認または拒否してください。", "iPhone approved. Approve or deny here.")
+            if str(req["actor_id"]).startswith("mobile:") else
+            ("Discord承認済み。iPhoneでの承認を待っています。", "Discord approved. Waiting for iPhone.")
+        )
     title_ja, title_en = titles.get(status, ("🛡️ SSHログイン確認", "🛡️ SSH Login"))
     desc_ja, desc_en = descriptions.get(status, ("状態不明", "Unknown status"))
     user = safe_value(req.get("user"))

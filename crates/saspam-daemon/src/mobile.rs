@@ -12,12 +12,13 @@ const IPC_TIMEOUT: Duration = Duration::from_secs(5);
 #[serde(default)]
 pub struct Config {
     pub required: bool,
+    pub hybrid: String,
     pub approvers: u8,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Self { required: false, approvers: 1 }
+        Self { hybrid: "off".into(), required: false, approvers: 1 }
     }
 }
 
@@ -58,7 +59,7 @@ async fn dispatch(state: &State, uid: u32, command: Command) -> Result<Value, ()
             verify(uid, json!({"action": "change_key", "body": body})).await.map_err(|_| ())
         }
         Command::Pending { pair_id, token } => {
-            let pending = state.list_pending().await;
+            let pending = state.mobile_pending().await;
             let pending_ids: Vec<_> = pending.iter().map(|r| &r.request_id).collect();
             let allowed = verify(uid, json!({"action": "view", "pair_id": pair_id, "token": token,
                                              "pending_ids": pending_ids})).await.map_err(|_| ())?;

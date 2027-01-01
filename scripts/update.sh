@@ -60,7 +60,10 @@ if [[ -n "$CURRENT" ]]; then
   fi
 fi
 APPROVAL=discord
-if /usr/local/bin/saspamd --check-config --config /etc/saspam/config.toml | grep -qx approval=mobile-v1; then
+current_config=$(/usr/local/bin/saspamd --check-config --config /etc/saspam/config.toml)
+if grep -q '^approval=hybrid-' <<<"$current_config"; then
+  APPROVAL=hybrid
+elif grep -qx approval=mobile-v1 <<<"$current_config"; then
   APPROVAL=mobile
 fi
 PAM_GATED=0
@@ -74,6 +77,8 @@ if (( PAM_GATED )); then
   services=(saspamd.service saspam-discord.service)
   if [[ $APPROVAL == mobile ]]; then
     services=(saspamd.service saspam-mobile-verifier.service saspam-mobile-gateway.service)
+  elif [[ $APPROVAL == hybrid ]]; then
+    services+=(saspam-mobile-verifier.service saspam-mobile-gateway.service)
   fi
   for service in "${services[@]}"; do
     systemctl is-active --quiet "$service" || {
@@ -131,7 +136,13 @@ for part in saspam saspamd pam_saspam.so bot.py requirements.txt saspamd.service
 done
 # Refuse incompatible versions before stopping either service.
 bash -c 'exec "$1" --check-config --config /etc/saspam/config.toml' bash "$TX/bundle/saspamd"
-if [[ $APPROVAL == mobile ]]; then
+if [[ $APPROVAL == hybrid ]]; then
+  expected=$(grep '^approval=hybrid-' <<<"$current_config")
+  "$TX/bundle/saspamd" --check-config --config /etc/saspam/config.toml | grep -Fxq "$expected" || {
+    echo 'Switch and test a compatible approval method before leaving hybrid mode.' >&2
+    exit 1
+  }
+elif [[ $APPROVAL == mobile ]]; then
   "$TX/bundle/saspamd" --check-config --config /etc/saspam/config.toml | grep -qx approval=mobile-v1 || {
     echo 'Target does not support mobile approval. Switch and test Discord before downgrading.' >&2
     exit 1
@@ -142,7 +153,7 @@ if (( DRY_RUN )); then
   echo "Release $TAG / $ARCH checksum and archive validation passed. No changes made."
   exit 0
 fi
-if [[ $APPROVAL == discord && ! -f /etc/saspam/discord.env ]]; then
+if [[ $APPROVAL != mobile && ! -f /etc/saspam/discord.env ]]; then
   echo 'Discord configuration missing' >&2; exit 1
 fi
 for part in /usr/local/bin/saspam /usr/local/bin/saspamd \

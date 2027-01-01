@@ -1,6 +1,7 @@
 //! Administrative CLI: only the sshd PAM stack is modified.
 mod interactive;
 mod settings;
+mod phone;
 mod updates;
 use saspam_protocol::{PamCommand, Reply, PAM_SOCKET, VERSION};
 use std::{
@@ -33,6 +34,8 @@ fn run(args: &[String]) -> Result<(), String> {
         "help" | "--help" | "-h" => { help(); Ok(()) }
         "setup" => setup(),
         "menu" => interactive::main_menu(),
+        "iphone" => phone::menu(),
+        "pair-in-trial" => phone::registry("first"),
         "config" => settings::config_command(&args[1..]),
         "notify" => settings::notify_command(&args[1..]),
         "update" => update_version(&args[1..]),
@@ -54,10 +57,10 @@ fn help() {
     let lang = settings::current_language();
     let common = "\n  sudo saspam doctor / test / status\n  sudo saspam enable --ack-recovery --ack-tested\n  sudo saspam disable\n  sudo saspam security audit|apply|rollback\n  sudo saspam uninstall --yes";
     if lang == "en" {
-        println!("DisnanaSASPAM v{} | SSH post-authentication approval\n  saspam / saspam menu            Interactive dashboard\n  sudo saspam setup               Initial setup / language\n  sudo saspam config              Partial settings menu\n  sudo saspam config show         Display current settings\n  sudo saspam config set language ja|en [--ack-interruption]\n  sudo saspam config set mentions roles|everyone|none\n  sudo saspam config set ntfy on|off|topic [VALUE]\n  sudo saspam config set bark on|off|key\n  sudo saspam config set approval discord|iphone|iphone-2 --ack-recovery [--enroll] [--ack-interruption]\n  sudo saspam config set auth-methods off|experimental\n  sudo saspam notify test ntfy|bark|all\n  sudo saspam update / update --latest / update --list
+        println!("DisnanaSASPAM v{} | SSH post-authentication approval\n  saspam / saspam menu            Interactive dashboard\n  sudo saspam setup               Initial setup / language\n  sudo saspam config              Partial settings menu\n  sudo saspam config show         Display current settings\n  sudo saspam config set language ja|en [--ack-interruption]\n  sudo saspam config set mentions roles|everyone|none\n  sudo saspam config set ntfy on|off|topic [VALUE]\n  sudo saspam config set bark on|off|key\n  sudo saspam config set approval discord|iphone|iphone-2|both|either --ack-recovery [--ack-either] [--enroll] [--ack-interruption]\n  sudo saspam config set auth-methods off|experimental\n  sudo saspam notify test ntfy|bark|all\n  sudo saspam update / update --latest / update --list
   sudo saspam update --version vX.Y.Z[-alpha.N]{}\nConsole, sudo, su are not modified.",env!("CARGO_PKG_VERSION"),common);
     } else {
-        println!("DisnanaSASPAM v{} | SSH認証成功後の追加承認\n  saspam / saspam menu            対話形式の管理メニュー\n  sudo saspam setup               初期設定・言語選択\n  sudo saspam config              一部設定だけを変更\n  sudo saspam config show         現在の設定\n  sudo saspam config set language ja|en [--ack-interruption]\n  sudo saspam config set mentions roles|everyone|none\n  sudo saspam config set ntfy on|off|topic [値]\n  sudo saspam config set bark on|off|key\n  sudo saspam config set approval discord|iphone|iphone-2 --ack-recovery [--enroll] [--ack-interruption]\n  sudo saspam config set auth-methods off|experimental\n  sudo saspam notify test ntfy|bark|all\n  sudo saspam update --version vX.Y.Z[-alpha.N]{}\n物理コンソール・sudo・suは変更しません",env!("CARGO_PKG_VERSION"),common);
+        println!("DisnanaSASPAM v{} | SSH認証成功後の追加承認\n  saspam / saspam menu            対話形式の管理メニュー\n  sudo saspam setup               初期設定・言語選択\n  sudo saspam config              一部設定だけを変更\n  sudo saspam config show         現在の設定\n  sudo saspam config set language ja|en [--ack-interruption]\n  sudo saspam config set mentions roles|everyone|none\n  sudo saspam config set ntfy on|off|topic [値]\n  sudo saspam config set bark on|off|key\n  sudo saspam config set approval discord|iphone|iphone-2|both|either --ack-recovery [--ack-either] [--enroll] [--ack-interruption]\n  sudo saspam config set auth-methods off|experimental\n  sudo saspam notify test ntfy|bark|all\n  sudo saspam update --version vX.Y.Z[-alpha.N]{}\n物理コンソール・sudo・suは変更しません",env!("CARGO_PKG_VERSION"),common);
     }
 }
 fn tr(ja: &'static str, en: &'static str) -> &'static str {
@@ -239,7 +242,9 @@ fn configured() -> bool {
         (mobile_required() || Path::new("/etc/saspam/discord.env").exists())
 }
 fn approval_services() -> &'static [&'static str] {
-    if mobile_required() {
+    if matches!(settings::current_method(), Ok("both" | "either")) {
+        &["saspam-discord", "saspam-mobile-verifier", "saspam-mobile-gateway"]
+    } else if mobile_required() {
         &["saspam-mobile-verifier", "saspam-mobile-gateway"]
     } else {
         &["saspam-discord"]
@@ -310,7 +315,11 @@ fn test_login() -> Result<(), String> {
     root()?;
     doctor()?;
     let user = env::var("SUDO_USER").unwrap_or_else(|_| "root".into());
-    if mobile_required() {
+    if matches!(settings::current_method(), Ok("both" | "either")) {
+        println!("{}", if settings::current_method()? == "both" {
+            tr("DiscordとiPhoneの両方で承認してください","Approve on both Discord and iPhone")
+        } else { tr("DiscordまたはiPhoneで承認してください","Approve on Discord or iPhone") });
+    } else if mobile_required() {
         println!("{}", tr("iPhoneアプリを更新し、SASPAM-CLI-TESTをYubiKeyで承認してください（PAM設定は変更しません）",
                           "Refresh the iPhone app and approve SASPAM-CLI-TEST with your security key. PAM is unchanged."));
     } else {

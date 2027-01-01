@@ -152,8 +152,16 @@ fn commit_configuration(cfg:&toml::Value, env:&BTreeMap<String,String>, ack:bool
     }
     Ok(())
 }
+pub fn current_method() -> Result<&'static str, String> {
+    Ok(approval_method(&config_file()?))
+}
 fn approval_method(cfg: &toml::Value) -> &'static str {
     if !get_bool(cfg, "mobile", "required") { return "discord"; }
+    match get_str(cfg, "mobile", "hybrid") {
+        "both" => return "both",
+        "either" => return "either",
+        _ => {}
+    }
     if cfg["mobile"].get("approvers").and_then(|v| v.as_integer()) == Some(2) {
         "iphone-2"
     } else {
@@ -162,19 +170,21 @@ fn approval_method(cfg: &toml::Value) -> &'static str {
 }
 
 fn select_approval(cfg: &mut toml::Value, method: &str) -> Result<(), String> {
-    if !matches!(method, "discord" | "iphone" | "iphone-2") {
-        return Err("approval: discord | iphone | iphone-2".into());
+    if !matches!(method, "discord" | "iphone" | "iphone-2" | "both" | "either") {
+        return Err("approval: discord | iphone | iphone-2 | both | either".into());
     }
     let root = cfg.as_table_mut().ok_or("invalid config")?;
     for section in ["discord", "mobile"] {
         root.entry(section).or_insert_with(|| toml::Value::Table(Default::default()));
     }
-    set_value(cfg, "discord", "enabled", (method == "discord").into())?;
+    let hybrid = matches!(method, "both" | "either");
+    set_value(cfg, "discord", "enabled", (method == "discord" || hybrid).into())?;
+    set_value(cfg, "mobile", "hybrid", if hybrid { method } else { "off" }.into())?;
     set_value(cfg, "mobile", "required", (method != "discord").into())?;
     set_value(cfg, "mobile", "approvers", toml::Value::Integer(if method == "iphone-2" { 2 } else { 1 }))
 }
 
-fn trial(cfg: &toml::Value, original: &str, enroll: bool, ack: bool) -> Result<(), String> {
+fn trial(cfg: &toml::Value, original: &str, stage: &str, ack: bool) -> Result<(), String> {
     let gated = fs::read_to_string(PAM_FILE).map_err(|e| e.to_string())?.contains("pam_saspam.so");
     if gated && !ack { return Err("Keep a recovery console and pass --ack-interruption".into()); }
     if gated && has_pending_requests()? {
@@ -183,7 +193,7 @@ fn trial(cfg: &toml::Value, original: &str, enroll: bool, ack: bool) -> Result<(
     let candidate = toml::to_string_pretty(cfg).map_err(|e| e.to_string())?;
     let mut child = Command::new("/bin/bash")
         .args(["-c", include_str!("switch-approval.sh"), "saspam-switch",
-               approval_method(cfg), if enroll { "enroll" } else { "test" }])
+               approval_method(cfg), stage])
         .stdin(std::process::Stdio::piped()).spawn().map_err(|e| e.to_string())?;
     let write = {
         let mut pipe = child.stdin.take().ok_or("missing configuration pipe")?;
@@ -196,19 +206,24 @@ fn trial(cfg: &toml::Value, original: &str, enroll: bool, ack: bool) -> Result<(
     Ok(())
 }
 
-fn config_change(name:&str, values:&[String], ack:bool) -> Result<(),String> {
+pub fn config_change(name:&str, values:&[String], ack:bool) -> Result<(),String> {
     root()?;
     let original = fs::read_to_string(CFG).map_err(|e| e.to_string())?;
     let mut cfg: toml::Value = toml::from_str(&original).map_err(|e| format!("invalid config: {e}"))?;
     if name == "approval" {
         let method = values.first().ok_or("approval method required")?;
         if !values.iter().any(|v| v == "--ack-recovery") ||
-            values.iter().skip(1).any(|v| !matches!(v.as_str(), "--ack-recovery" | "--enroll")) {
+            values.iter().skip(1).any(|v| !matches!(v.as_str(), "--ack-recovery" | "--enroll" | "--wizard" | "--ack-either")) {
             return Err("Use --ack-recovery after verifying independent console access".into());
         }
         if approval_method(&cfg) == method { return Ok(()); }
+        if method == "either" && !values.iter().any(|v| v == "--ack-either") {
+            return Err("Discord or iPhone alone can grant access. Confirm with --ack-either".into());
+        }
         select_approval(&mut cfg, method)?;
-        return trial(&cfg, &original, values.iter().any(|v| v == "--enroll"), ack);
+        let stage = if values.iter().any(|v| v == "--wizard") { "wizard" }
+            else if values.iter().any(|v| v == "--enroll") { "enroll" } else { "test" };
+        return trial(&cfg, &original, stage, ack);
     }
     let mobile = get_bool(&cfg, "mobile", "required");
     if mobile && matches!(name, "roles" | "mentions" | "auth-methods") {
@@ -288,7 +303,7 @@ fn config_change(name:&str, values:&[String], ack:bool) -> Result<(),String> {
         }
         _ => return Err("unknown setting. Try language, mentions, auth-methods, ntfy, bark, timeout, server, roles".into()),
     }
-    if mobile { return trial(&cfg, &original, false, ack); }
+    if mobile { return trial(&cfg, &original, "test", ack); }
     commit_configuration(&cfg,&env,ack)
 }
 pub fn config_command(args:&[String]) -> Result<(),String> {
@@ -412,19 +427,8 @@ pub fn config_menu() -> Result<(),String> {
                 }
             }
             11 => {
-                let choices = vec!["Discord".into(), "iPhone + YubiKey".into(),
-                    t(&lang,"iPhone + YubiKey（2人承認）","iPhone + YubiKey (two approvers)").into()];
-                let methods = ["discord", "iphone", "iphone-2"];
-                let current = methods.iter().position(|v| *v == approval_method(&cfg)).unwrap_or(0);
-                let Some(i) = choose(t(&lang,"SSHの承認方法","SSH approval method"), &choices, current, &lang)? else { continue };
-                if i == current { continue; }
-                if !super::ask_yes(t(&lang, "復旧コンソールを確保し、承認方法を変更してテストしますか？ (yes/no)",
-                                      "Recovery console ready? Switch and test approval now? (yes/no)"))? { continue; }
-                args.extend(["approval".into(), methods[i].into(), "--ack-recovery".into()]);
-                if i != 0 && super::ask_yes(t(&lang, "新しい端末の登録時間が必要ですか？ (yes/no)",
-                                               "Pause for new device enrollment? (yes/no)"))? {
-                    args.push("--enroll".into());
-                }
+                super::phone::select(&lang, false)?;
+                continue;
             }
             12 => return Ok(()),
             _ => return Ok(()),
@@ -481,10 +485,10 @@ include_connection = true
 timeout_seconds = 120
 "#).unwrap();
         let original = cfg.clone();
-        for method in ["iphone", "iphone-2", "discord"] {
+        for method in ["iphone", "iphone-2", "both", "either", "discord"] {
             select_approval(&mut cfg, method).unwrap();
             assert_eq!(approval_method(&cfg), method);
-            assert_eq!(get_bool(&cfg, "discord", "enabled"), method == "discord");
+            assert_eq!(get_bool(&cfg, "discord", "enabled"), matches!(method, "discord" | "both" | "either"));
             assert_eq!(cfg["general"], original["general"]);
             assert_eq!(cfg["bark"], original["bark"]);
             assert_eq!(bark_count(&cfg), 2);

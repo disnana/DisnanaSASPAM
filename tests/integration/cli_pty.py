@@ -80,7 +80,7 @@ class MenuPtyTests(unittest.TestCase):
         self.expect_selection(master, 2)
         self.send(master, b"\x1b[1;5A")
         self.expect_selection(master, 1)
-        self.send(master, b"10\r")
+        self.send(master, b"11\r")
         self.assertEqual(process.wait(timeout=5), 0)
 
     def test_invalid_multidigit_numbers_do_not_execute_any_item(self):
@@ -91,7 +91,7 @@ class MenuPtyTests(unittest.TestCase):
         self.send(master, b"\x7f\x7f111\r")
         self.read_until(master, "番号が範囲外".encode(), alternative=b"Number out of range")
         self.assertIsNone(process.poll(), "'111' incorrectly executed a command or quit")
-        self.send(master, b"\x7f\x7f\x7f10\r")
+        self.send(master, b"\x7f\x7f\x7f11\r")
         self.assertEqual(process.wait(timeout=5), 0)
 
     def test_incomplete_escape_sequence_does_not_close_menu(self):
@@ -102,7 +102,7 @@ class MenuPtyTests(unittest.TestCase):
         self.send(master, b"\x1bXB")  # Unexpected Alt+X + B is not Back.
         time.sleep(0.1)
         self.assertIsNone(process.poll())
-        self.send(master, b"10\r")
+        self.send(master, b"11\r")
         self.assertEqual(process.wait(timeout=5), 0)
 
     def test_plain_escape_and_zero_back_close_menu(self):
@@ -115,7 +115,7 @@ class MenuPtyTests(unittest.TestCase):
 
     def test_non_terminal_numbers_reprompt_on_invalid_input(self):
         proc = subprocess.run(
-            [BINARY, "menu"], input="12\n111\n10\n",
+            [BINARY, "menu"], input="12\n111\n11\n",
             capture_output=True, text=True, timeout=5,
         )
         self.assertEqual(proc.returncode, 0, proc.stderr)

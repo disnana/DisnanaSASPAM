@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Installs the opt-in companion services. Run install-from-build.sh first.
 set -Eeuo pipefail
+umask 022
 [[ $(id -u) -eq 0 ]] || { echo 'Run with sudo' >&2; exit 1; }
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 [[ -x /usr/local/bin/saspamd ]] || { echo 'Run scripts/install-from-build.sh first.' >&2; exit 1; }
