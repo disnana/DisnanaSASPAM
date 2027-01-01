@@ -1,5 +1,6 @@
 //! Partial configuration commands and keyboard-driven configuration menus.
 //! All mutations are root-only and fail closed, never editing the sshd PAM stack.
+pub mod bark;
 use std::{
     collections::BTreeMap, fs, io::{BufRead, BufReader, Read, Write},
     os::unix::net::UnixStream, path::Path, process::Command, time::Duration,
@@ -50,12 +51,6 @@ fn serialize_env(values: &BTreeMap<String,String>) -> Result<String,String> {
         out.push_str(&format!("{key}={val}\n"));
     }
     Ok(out)
-}
-fn bark_count(cfg: &toml::Value) -> usize {
-    cfg.get("bark").and_then(|v| v.get("device_keys")).and_then(|v| v.as_array())
-        .into_iter().flatten().filter_map(|v| v.as_str())
-        .chain([get_str(cfg, "bark", "device_key")]).filter(|key| !key.is_empty())
-        .collect::<std::collections::BTreeSet<_>>().len()
 }
 fn get_str<'a>(cfg: &'a toml::Value, section: &str, key: &str) -> &'a str {
     cfg.get(section).and_then(|s| s.get(key)).and_then(|v| v.as_str()).unwrap_or("")
@@ -210,6 +205,7 @@ pub fn config_change(name:&str, values:&[String], ack:bool) -> Result<(),String>
     root()?;
     let original = fs::read_to_string(CFG).map_err(|e| e.to_string())?;
     let mut cfg: toml::Value = toml::from_str(&original).map_err(|e| format!("invalid config: {e}"))?;
+    if name == "bark" { return bark::legacy(&original,&cfg,values); }
     if name == "approval" {
         let method = values.first().ok_or("approval method required")?;
         if !values.iter().any(|v| v == "--ack-recovery") ||
@@ -229,7 +225,7 @@ pub fn config_change(name:&str, values:&[String], ack:bool) -> Result<(),String>
     if mobile && matches!(name, "roles" | "mentions" | "auth-methods") {
         return Err("Discord-only setting".into());
     }
-    if mobile && matches!(name, "ntfy" | "bark") {
+    if mobile && name == "ntfy" {
         cfg.as_table_mut().ok_or("Invalid config")?.entry(name)
             .or_insert_with(|| toml::Value::Table(Default::default()));
     }
@@ -260,8 +256,8 @@ pub fn config_change(name:&str, values:&[String], ack:bool) -> Result<(),String>
             }
             env.insert(AUTH_MODE_KEY.into(),val.clone());
         }
-        "ntfy" | "bark" => {
-            let op=values.first().ok_or("usage: saspam config set ntfy|bark on|off|topic|key")?.as_str();
+        "ntfy" => {
+            let op=values.first().ok_or("usage: saspam config set ntfy on|off|topic")?.as_str();
             match op {
                 "on" => set_value(&mut cfg,name,"enabled",toml::Value::Boolean(true))?,
                 "off" => set_value(&mut cfg,name,"enabled",toml::Value::Boolean(false))?,
@@ -270,13 +266,6 @@ pub fn config_change(name:&str, values:&[String], ack:bool) -> Result<(),String>
                     let topic=if topic=="--generate" || topic.is_empty() { random_topic()? } else { topic.into() };
                     if !valid_topic(&topic) { return Err("ntfy topic must be 24-64 characters [a-zA-Z0-9_-]".into()); }
                     set_value(&mut cfg,"ntfy","topic",toml::Value::String(topic))?;
-                }
-                "key" if name=="bark" => {
-                    // Never accept a secret as CLI argv (shell history/process list).
-                    if values.len()>1 { return Err("Bark key must be entered interactively, not in CLI arguments".into()); }
-                    let key=rpassword::prompt_password("Bark device key (hidden): ").map_err(|e|e.to_string())?;
-                    if key.len()<8 || key.contains(['\r','\n','\"']) { return Err("invalid Bark device key".into()); }
-                    set_value(&mut cfg,"bark","device_key",toml::Value::String(key))?;
                 }
                 _ => return Err("invalid provider setting".into()),
             }
@@ -321,8 +310,7 @@ pub fn config_command(args:&[String]) -> Result<(),String> {
             println!("Auth method display: {}",auth_method_mode());
             println!("Allowed roles: {}",env.get("DISCORD_APPROVAL_ROLE_IDS").map(String::as_str).unwrap_or("(not configured)"));
             println!("ntfy enabled: {} (topic: {})",get_bool(&cfg,"ntfy","enabled"),get_str(&cfg,"ntfy","topic"));
-            println!("Bark enabled: {} (devices: {}, mobile connection details: {})",
-                get_bool(&cfg,"bark","enabled"), bark_count(&cfg), get_bool(&cfg,"bark","include_connection"));
+            bark::summary(&cfg)?;
             Ok(())
         }
         "set" if args.len()>=3 => {
@@ -348,9 +336,9 @@ pub fn config_menu() -> Result<(),String> {
             format!("{}: {}",t(&lang,"言語","Language"),if lang=="ja"{"日本語"}else{"English"}),
             format!("Discord {}: {}",t(&lang,"メンション","Mentions"),mention),
             format!("{}: {}",t(&lang,"ntfy通知","ntfy alerts"),if ntfy{"[x] ON"}else{"[ ] OFF"}),
-            format!("{}: {}",t(&lang,"Bark通知","Bark alerts"),if bark{"[x] ON"}else{"[ ] OFF"}),
+            format!("{}: {}",t(&lang,"Bark通知設定","Bark settings"),if bark{"[x] ON"}else{"[ ] OFF"}),
             t(&lang,"ntfyトピックの設定","Configure ntfy topic").to_owned(),
-            t(&lang,"Barkデバイスキーの設定","Configure Bark device key").to_owned(),
+            t(&lang,"Bark通知をテスト","Test Bark").to_owned(),
             format!("{}: {}s",t(&lang,"承認期限","Approval timeout"),timeout),
             t(&lang,"承認ロールIDの変更","Change approval role IDs").to_owned(),
             t(&lang,"サーバー名の変更","Change server name").to_owned(),
@@ -382,19 +370,12 @@ pub fn config_menu() -> Result<(),String> {
                     println!("{}",t(&lang,"先に安全なトピックを生成します。次に通知をオンにしてください","A random topic will be generated first. Enable notifications afterwards."));
                 }
             }
-            3 => {
-                if !bark && bark_count(&cfg) == 0 {
-                    args.extend(["bark".into(),"key".into()]);
-                    println!("{}",t(&lang,"先にデバイスキーを設定します。次にBark通知をオンにしてください","Configure the Bark device key first, then enable notifications."));
-                } else {
-                    args.extend(["bark".into(),if bark{"off"}else{"on"}.into()]);
-                }
-            }
+            3 => { bark::menu()?; continue; }
             4 => {
                 let topic=ask(t(&lang,"ntfy topic（空欄で安全なランダム生成）","ntfy topic (empty generates random)"),"")?;
                 args.extend(["ntfy".into(),"topic".into(),if topic.is_empty(){"--generate".into()}else{topic}]);
             }
-            5 => args.extend(["bark".into(),"key".into()]),
+            5 => { notify_command(&["test".into(),"bark".into()])?; super::interactive::pause_result(&lang)?; continue; }
             6 => {
                 args.push("timeout".into());
                 args.push(ask(t(&lang,"承認時間（秒）","Approval timeout (seconds)"),&timeout.to_string())?);
@@ -443,9 +424,9 @@ pub fn config_menu() -> Result<(),String> {
 }
 pub fn notify_menu() -> Result<(),String> {
     let lang=current_language();
-    let entries=vec![t(&lang,"ntfyをテスト","Test ntfy").into(),t(&lang,"Barkをテスト","Test Bark").into(),t(&lang,"有効な通知先をすべてテスト","Test all enabled providers").into(),t(&lang,"戻る","Back").into()];
-    let Some(i)=choose(t(&lang,"通知の動作テスト","Push notification test"),&entries,0,&lang)? else{return Ok(())};
-    if i<3 { notify_command(&["test".into(),["ntfy","bark","all"][i].into()]) } else { Ok(()) }
+    let entries=vec![t(&lang,"Bark通知設定・端末管理","Bark settings and devices").into(),t(&lang,"ntfyをテスト","Test ntfy").into(),t(&lang,"Barkをテスト","Test Bark").into(),t(&lang,"有効な通知先をすべてテスト","Test all enabled providers").into(),t(&lang,"戻る","Back").into()];
+    let Some(i)=choose(t(&lang,"通知設定・テスト","Notification settings and test"),&entries,0,&lang)? else{return Ok(())};
+    match i { 0 => bark::menu(), 1..=3 => notify_command(&["test".into(),["ntfy","bark","all"][i-1].into()]), _ => Ok(()) }
 }
 pub fn notify_command(args:&[String]) -> Result<(),String> {
     root()?;
@@ -491,7 +472,7 @@ timeout_seconds = 120
             assert_eq!(get_bool(&cfg, "discord", "enabled"), matches!(method, "discord" | "both" | "either"));
             assert_eq!(cfg["general"], original["general"]);
             assert_eq!(cfg["bark"], original["bark"]);
-            assert_eq!(bark_count(&cfg), 2);
+            assert_eq!(cfg["bark"]["device_keys"].as_array().unwrap().len(), 3);
         }
         assert_eq!(cfg["discord"], original["discord"]);
         let before = cfg.clone();

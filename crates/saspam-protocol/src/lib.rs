@@ -1,6 +1,7 @@
 //! Versioned newline-delimited JSON over local UNIX sockets.
 //! No PAM credentials or SSH private key material ever cross this boundary.
 use serde::{Deserialize, Serialize};
+pub mod bark;
 
 pub const VERSION: u8 = 2;
 pub const PAM_SOCKET: &str = "/run/saspam/pam.sock";
@@ -13,6 +14,8 @@ pub enum PamCommand {
     Probe { version: u8 },
     CheckIdle { version: u8 },
     NotificationTest { version: u8, provider: String },
+    ReloadBark { version: u8 },
+    BarkTest { version: u8, index: usize },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -24,16 +24,7 @@ struct Discord { enabled: bool, guild_id: String, channel_id: String, allowed_ro
 #[serde(default)]
 struct Ntfy { enabled: bool, server: String, topic: String }
 impl Default for Ntfy { fn default() -> Self { Self { enabled: false, server: "https://ntfy.sh".into(), topic: String::new() } } }
-#[derive(Debug, Clone, Deserialize)]
-#[serde(default)]
-struct Bark { include_connection: bool, enabled: bool, server: String, device_key: String, device_keys: Vec<String> }
-impl Default for Bark { fn default() -> Self { Self { include_connection: false, enabled: false, server: "https://api.day.app".into(), device_key: String::new(), device_keys: Vec::new() } } }
-impl Bark {
-    fn keys(&self) -> std::collections::BTreeSet<&str> {
-        self.device_keys.iter().map(String::as_str).chain([self.device_key.as_str()])
-            .filter(|key| !key.is_empty()).collect()
-    }
-}
+use saspam_protocol::bark::Bark;
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default)]
 struct Config { general: General, discord: Discord, ntfy: Ntfy, bark: Bark, mobile: mobile::Config }
@@ -71,12 +62,8 @@ impl Config {
         if config.ntfy.enabled && (!config.ntfy.server.starts_with("https://") || !valid_topic(&config.ntfy.topic)) {
             return Err("invalid ntfy HTTPS server or topic".into());
         }
-        if config.bark.enabled {
-            let keys = config.bark.keys();
-            if !config.bark.server.starts_with("https://") || keys.is_empty() || keys.len() > 8
-                || keys.iter().any(|key| key.len() > 256 || key.chars().any(char::is_whitespace)) {
-                return Err("invalid Bark HTTPS server or device keys (allow 1–8)".into());
-            }
+        if config.bark.enabled && !config.bark.valid() {
+            return Err("invalid Bark HTTPS server or recipients (1–8 devices)".into());
         }
         Ok(config)
     }
@@ -89,7 +76,7 @@ fn unix_now() -> u64 { SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_de
 #[derive(Clone, Copy, PartialEq)]
 enum Channel { Discord, Phone }
 struct Entry { first: Option<Channel>, request: PendingRequest, tx: watch::Sender<Status> }
-struct State { entries: Mutex<HashMap<String, Entry>>, config: Config, http: reqwest::Client }
+struct State { config_path: String, live_bark: Mutex<Option<Bark>>, entries: Mutex<HashMap<String, Entry>>, config: Config, http: reqwest::Client }
 
 fn log_event(event: &str, r: &PendingRequest) {
     eprintln!("saspam event={event} id={} server={} user={} source={} status={:?} actor={}",
@@ -97,6 +84,23 @@ fn log_event(event: &str, r: &PendingRequest) {
         r.actor_id.as_deref().unwrap_or("-"));
 }
 impl State {
+    async fn notification_config(&self) -> Config {
+        let mut config = self.config.clone();
+        if let Some(bark) = self.live_bark.lock().await.as_ref() {
+            config.bark = bark.clone();
+        }
+        config
+    }
+
+    async fn reload_bark(&self) -> Reply {
+        // Only reached from the root-only PAM socket. Never load a caller-provided path.
+        let mut slot = self.live_bark.lock().await;
+        match Config::load(Path::new(&self.config_path)) {
+            Ok(config) => { *slot = Some(config.bark); Reply::ok() }
+            Err(_) => Reply::denied("Cannot reload Bark settings"),
+        }
+    }
+
     async fn create(&self, user: String, service: String, remote_host: String, auth_methods: Vec<AuthMethod>) -> Result<(PendingRequest, watch::Receiver<Status>), String> {
         if service != "sshd" || user.is_empty() || user.len() > 128 || remote_host.len() > 255 || user.chars().any(|c| c.is_control()) || remote_host.chars().any(|c| c.is_control()) {
             return Err("invalid PAM request".into());
@@ -223,22 +227,37 @@ async fn handle_pam(mut stream: UnixStream, state: Arc<State>) {
             if state.list_pending().await.is_empty() { Reply::ok() }
             else { Reply::denied("approval pending") }
         }
+        PamCommand::ReloadBark { version } if version == VERSION => state.reload_bark().await,
+        PamCommand::BarkTest { version, index } if version == VERSION => {
+            let mut config = state.notification_config().await;
+            let key = config.bark.keys().get(index).map(|v| v.to_string());
+            if let Some(key) = key {
+                config.bark.device_key = key;
+                config.bark.device_keys.clear();
+                let msg = if config.general.language == "en" { "Test only. No login requested." }
+                          else { "通知テストです。SSHログイン要求はありません。" };
+                match send_push(&state.http, &config, "bark", "SASPAM · Bark", msg, None).await {
+                    Ok(()) => Reply::ok(), Err(err) => Reply::denied(&err),
+                }
+            } else { Reply::denied("unknown Bark device") }
+        }
         PamCommand::NotificationTest { version, provider } if version == VERSION => {
-            let title = if state.config.general.language == "en" { "SASPAM notification test" } else { "SASPAM 通知テスト" };
-            let msg = if state.config.general.language == "en" {
+            let config = state.notification_config().await;
+            let title = if config.general.language == "en" { "SASPAM notification test" } else { "SASPAM 通知テスト" };
+            let msg = if config.general.language == "en" {
                 "This is a test notification. No SSH login is being requested."
             } else { "これは通知の動作テストです。SSHログイン要求ではありません。" };
             match provider.as_str() {
                 "ntfy" | "bark" | "all" => {
                     let providers: Vec<&str> = if provider == "all" { vec!["ntfy", "bark"] } else { vec![provider.as_str()] };
                     let enabled: Vec<&str> = providers.into_iter().filter(|p| match *p {
-                        "ntfy" => state.config.ntfy.enabled, "bark" => state.config.bark.enabled, _ => false,
+                        "ntfy" => config.ntfy.enabled, "bark" => config.bark.enabled, _ => false,
                     }).collect();
                     if enabled.is_empty() { Reply::denied("requested notification provider is disabled") }
                     else {
                         let mut error = None;
                         for provider in enabled {
-                            if let Err(e) = send_push(&state.http, &state.config, provider, title, msg, None).await {
+                            if let Err(e) = send_push(&state.http, &config, provider, title, msg, None).await {
                                 error = Some(e);
                                 break;
                             }
@@ -340,10 +359,30 @@ async fn send_push(
     else { Err(format!("{provider} notification returned HTTP {}", response.status())) }
 }
 
+fn bark_message(conf: &Config, r: &PendingRequest, fallback: &str) -> String {
+    let b = &conf.bark;
+    let [ip, user, server] = b.visibility(conf.mobile.required);
+    if ip && user && server {
+        if !conf.mobile.required && b.include_ip.is_none() && b.include_user.is_none() && b.include_server.is_none() {
+            return fallback.to_owned();
+        }
+        return format!("{} → {}@{}", r.remote_host, r.user, r.server_name);
+    }
+    let en = conf.general.language == "en";
+    let mut parts = Vec::new();
+    if ip { parts.push(format!("{} {}", if en { "From" } else { "接続元IP" }, r.remote_host)); }
+    if user { parts.push(format!("{} {}", if en { "User" } else { "ログイン先ユーザー" }, r.user)); }
+    if server { parts.push(format!("{} {}", if en { "Server" } else { "サーバー" }, r.server_name)); }
+    if !parts.is_empty() { return parts.join(" · "); }
+    if conf.mobile.required { return fallback.to_owned(); }
+    if en { "Review the SSH request in Discord." } else { "DiscordでSSH接続要求を確認してください。" }.into()
+}
+
 async fn notify(state: &State, r: &PendingRequest) {
     // This task is fire-and-forget; PAM approval never depends on push delivery.
     // Public providers are delivery-only and never receive bearer approval tokens.
-    let conf = &state.config;
+    let config = state.notification_config().await;
+    let conf = &config;
     let (title, msg) = if conf.mobile.required {
         // The signed request details are fetched from the approval API.
         if conf.general.language == "en" {
@@ -366,11 +405,7 @@ async fn notify(state: &State, r: &PendingRequest) {
         }
     }
     if conf.bark.enabled {
-        let bark_msg = if conf.mobile.required && conf.bark.include_connection {
-            format!("{} → {}@{}", r.remote_host, r.user, r.server_name)
-        } else {
-            msg
-        };
+        let bark_msg = bark_message(conf, r, &msg);
         if let Err(e) = send_push(&state.http, conf, "bark", &title, &bark_msg, Some(&r.request_id)).await {
             eprintln!("saspam notification Bark error: {e}");
         }
@@ -452,7 +487,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // A shared HTTP client avoids repeated TLS root-store and connection-pool setup.
     let http = reqwest::Client::builder().timeout(Duration::from_secs(6))
         .redirect(reqwest::redirect::Policy::none()).build()?;
-    let state = Arc::new(State { entries: Mutex::new(HashMap::new()), config, http });
+    let state = Arc::new(State { config_path, live_bark: Mutex::new(None), entries: Mutex::new(HashMap::new()), config, http });
     fs::create_dir_all("/run/saspam")?;
     // Hybrid permits traversal only. Socket groups and peer UIDs remain separate.
     let group_name = CString::new(adapter)?;
@@ -502,7 +537,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 mod tests {
     use super::*;
     fn state() -> State {
-        State { entries: Mutex::new(HashMap::new()), http: reqwest::Client::new(), config: Config {
+        State { config_path: String::new(), live_bark: Mutex::new(None), entries: Mutex::new(HashMap::new()), http: reqwest::Client::new(), config: Config {
             general: General::default(),
             discord: Discord { enabled:true, guild_id:"111111111111111111".into(),
                 channel_id:"222222222222222222".into(),
@@ -649,6 +684,45 @@ allowed_role_ids = ["333333333333333333"]
         let client = reqwest::Client::builder().timeout(Duration::from_secs(3)).build().unwrap();
         assert!(send_push(&client, &config, "ntfy", "test", "payload", None).await.is_ok());
         observer.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn bark_privacy_is_independent_of_approval_mode() {
+        let mut state = state();
+        state.config.general.server_name = "private-host".into();
+        let (r, _) = state.create("private-user".into(), "sshd".into(), "192.0.2.58".into(), vec![]).await.unwrap();
+        for mobile in [false, true] {
+            state.config.mobile.required = mobile;
+            for mask in 0..8 {
+                let b = &mut state.config.bark;
+                b.include_ip = Some(mask & 1 != 0);
+                b.include_user = Some(mask & 2 != 0);
+                b.include_server = Some(mask & 4 != 0);
+                let fallback = if mobile { "Review request" } else { "private-user private-host 192.0.2.58" };
+                let text = bark_message(&state.config, &r, fallback);
+                assert_eq!(text.contains(&r.remote_host), mask & 1 != 0);
+                assert_eq!(text.contains(&r.user), mask & 2 != 0);
+                assert_eq!(text.contains(&r.server_name), mask & 4 != 0);
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn reload_changes_only_bark_and_preserves_pending_approvals() {
+        let mut state = state();
+        let path = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        state.config_path = path.to_str().unwrap().into();
+        let (r, rx) = state.create("alice".into(), "sshd".into(), "192.0.2.1".into(), vec![]).await.unwrap();
+        fs::write(&path, "[mobile]\nrequired=true\n[bark]\nenabled=true\ndevice_key='example1'").unwrap();
+        assert!(state.reload_bark().await.ok);
+        let updated = state.notification_config().await;
+        assert!(updated.bark.enabled && !updated.mobile.required);
+        fs::write(&path, "[bark]\nenabled=true").unwrap();
+        assert!(!state.reload_bark().await.ok);
+        assert_eq!(state.notification_config().await.bark.keys(), ["example1"]);
+        assert_eq!(state.list_pending().await[0].request_id, r.request_id);
+        assert_eq!(*rx.borrow(),Status::Pending);
+        fs::remove_file(path).unwrap();
     }
 
     #[tokio::test]

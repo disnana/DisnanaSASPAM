@@ -2,7 +2,7 @@ name: SSH PAM integration
 
 on:
   push:
-    branches: [main, 'release/1.1.0-beta.2']
+    branches: [main, 'release/1.1.0-beta.3']
   pull_request:
   workflow_dispatch:
 

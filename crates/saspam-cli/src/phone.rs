@@ -96,7 +96,7 @@ pub fn menu() -> Result<(),String> {
         ("端末を失効", "Revoke device"),
         ("YubiKeyを失効", "Revoke security key"),
         ("承認テスト", "Test approval"),
-        ("通知テスト", "Test notifications"),
+        ("Bark通知設定・テスト", "Bark settings and test"),
         ("戻る", "Back"),
     ].map(|(ja,en)| t(&lang,ja,en).to_owned());
     let mut selected = 0;

@@ -42,4 +42,5 @@ done
 sudo python3 tests/integration/phone_menu.py pair
 echo "$before" | sudo sha256sum -c -
 sudo saspam doctor
+sudo python3 tests/integration/bark_menu.py
 sudo systemctl disable --now saspam-discord saspamd

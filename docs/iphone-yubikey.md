@@ -7,7 +7,7 @@ Ubuntu上のOpenSSHと、iOS 17以降の実機iPhoneが対象です。Face IDま
 既存のPAM設定とDiscord承認を維持して、先に本体だけを更新します。この機能を含む正式なタグが公開されてから使用してください。開発ビルドの上書きインストールは更新手順には含みません。
 
 1. 管理コンソールと現在のSSH接続を確保します。`sudo saspam doctor`、`sudo saspam test` で現在の承認経路を確認します。
-2. v1.0.0 からは `sudo saspam update --list` で試験版を確認し、`sudo saspam update --version v1.1.0-beta.2 --dry-run` の成功後、同じコマンドから `--dry-run` を外して実行します。安定版を維持する場合は試験版も選択する `--latest` を使用しないでください。更新時は既存のDiscordでテストします。更新だけでは承認方法は変わりません。
+2. v1.0.0 からは `sudo saspam update --list` で試験版を確認し、`sudo saspam update --version v1.1.0-beta.3 --dry-run` の成功後、同じコマンドから `--dry-run` を外して実行します。安定版を維持する場合は試験版も選択する `--latest` を使用しないでください。更新時は既存のDiscordでテストします。更新だけでは承認方法は変わりません。
 3. iPhoneに未署名IPAをSideStoreで入れ、Tailscaleに接続します。beta.1から使っているアプリと登録はそのまま使えます。
 4. `sudo saspam` → **10. iPhone連携管理** → **1. 初期セットアップ・端末登録** を開きます。直接開く場合は `sudo saspam iphone` です。ここから同梱した連携サービスと依存パッケージのインストール、Tailscale Serveの設定、承認方法選択まで進めます。Tailscale未導入時は確認後に公式Ubuntuパッケージを導入します。ブラウザでログインや管理者の許可を求められたら案内に従います。既存の443番やFunnelと競合する場合や登録先が変わる場合は設定を上書きしません。
 5. 既存のSSH接続と別の復旧コンソールを保ったまま変更を開始します。新規SSHが一時的に拒否される場合があります。承認者名と対象のSSHユーザーを指定します。同一人物の予備端末には同じ承認者名を使ってください。端末の背景に合わせたQRまたはJSONを選びます。画面共有・ログ保存は避けてください。
@@ -129,16 +129,18 @@ sudo -u saspam-verify /opt/saspam/mobile-venv/bin/python \
 
 「通知」タブから「通知を許可」を選ぶと、アプリを開いている間は8秒おきに新しい要求を確認し、iOSのローカル通知を表示します。個人署名版で、ロック中やアプリを閉じた状態でも受け取る場合はBarkを使います。新しいサーバーとアプリの両方を導入すると、Bark通知もアプリ内の通知も、タップした要求の詳細を開きます。ローカル通知には接続元IP、ログイン先ユーザー、サーバー名を表示します。
 
-```toml
-[bark]
-enabled = true
-server = "https://api.day.app"
-device_keys = ["最初のiPhoneのBarkキー", "予備または別の承認者のBarkキー"]
-# true にすると接続元IP・SSHユーザー・サーバー名がBarkにも送信されます
-include_connection = false
-```
+### Bark通知を設定する
 
-従来の `device_key` も併用でき、重複を除いて最大8件に送信します。既定では本文は一般的な案内のみです。Bark本文に「接続元IP → ユーザー@サーバー」を表示する場合は、送信先とロック画面への露出を確認して include_connection を true にします。リンクは `disnana-saspam://request/要求UUID` です。Bark側でURLを開ける設定が必要です。旧サーバーの通知や通知テストは一覧を開きます。アプリは未処理の要求を再取得し、IDが一意に一致した場合だけ詳細を表示します。リンクだけで承認されることはありません。接続情報の取得と承認は、アプリでサーバーに接続してから行います。APNsをアプリ自体に直接組み込む場合は、AppleのPush Notifications署名権限とプロバイダー設定が必要です。 [AppleのAPNs登録手順](https://developer.apple.com/documentation/usernotifications/registering-your-app-with-apns) · [Bark](https://github.com/Finb/Bark)
+`sudo saspam` → **4. Bark / ntfy 通知設定・テスト** → **1. Bark通知設定・端末管理** から開きます。直接開くには `sudo saspam bark` を使います。
+
+1. 「端末を追加」で名前とBarkのデバイスキーを入力します。キーは非表示入力です。通知先は重複を除いて最大8台です。自前のサーバーを使う場合は「配信先」にHTTPSのベースURLを指定します。信頼できる配信先を選んでください。デバイスキーと本文が送信されます。
+2. 「通知」をONにして「接続元IP」「ログイン先ユーザー」「サーバー名」を選びます。表示設定は全通知先に共通です。ONにした項目はロック画面にも表示される可能性があります。アプリ内の承認画面とiOSのローカル通知には影響しません。
+3. 「保存して反映」でBarkだけを再読み込みします。「テスト通知」で全端末または1台を選んで着信を確認します。テストには実際のSSH接続情報は含まれません。
+4. 「端末一覧・変更・削除」で名前やキーを変更できます。最後の1台を削除するとBark通知はOFFになります。通知先の削除後もSSH承認の端末登録は残ります。紛失時は「iPhone連携管理」から承認端末も失効させてください。
+
+既存の `device_key` と `device_keys` は併用できます。従来の設定ではDiscord単独は3項目を表示し、iPhone・ハイブリッドは `include_connection` に従います。個別の表示設定は全モードで優先します。新規セットアップの初期値はすべてOFFです。旧版に戻すと個別設定は無視されるため、必要に応じて先に通知をOFFにしてください。
+
+リンクは `disnana-saspam://request/要求UUID` です。Bark側でURLを開ける設定が必要です。旧サーバーの通知や通知テストは一覧を開きます。アプリは未処理の要求を再取得し、IDが一意に一致した場合だけ詳細を表示します。リンクだけで承認されることはありません。接続情報の取得と承認は、アプリでサーバーに接続してから行います。APNsをアプリ自体に直接組み込む場合は、AppleのPush Notifications署名権限とプロバイダー設定が必要です。 [AppleのAPNs登録手順](https://developer.apple.com/documentation/usernotifications/registering-your-app-with-apns) · [Bark](https://github.com/Finb/Bark)
 
 ## 予備キーの追加・交換
 
