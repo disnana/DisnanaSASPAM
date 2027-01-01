@@ -1267,7 +1267,25 @@ private struct ApprovalScreen: View {
         .frame(maxWidth: .infinity).padding(.vertical, Layout.inset)
     }
 
+    @ViewBuilder
     private func detailRow(_ label: String, value: String, symbol: String) -> some View {
+        if value.utf8.count > 18 {
+            VStack(alignment: .leading, spacing: Layout.small) {
+                HStack(spacing: Layout.small) {
+                    Image(systemName: symbol).frame(width: 24).accessibilityHidden(true)
+                    Text(label)
+                }.foregroundStyle(palette.secondary)
+                Text(value).bold().textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .font(.subheadline).frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.vertical, 18)
+        } else {
+            compactRow(label, value: value, symbol: symbol)
+        }
+    }
+
+    private func compactRow(_ label: String, value: String, symbol: String) -> some View {
         HStack(spacing: Layout.small) {
             Image(systemName: symbol).frame(width: 24).foregroundStyle(palette.secondary)
                 .accessibilityHidden(true)
