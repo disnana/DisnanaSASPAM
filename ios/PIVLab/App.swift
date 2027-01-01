@@ -17,14 +17,14 @@ struct LabView: View {
 
     @ViewBuilder private var directControls: some View {
             if let proof = lab.proof {
-                Section("読み取った証明書") {
+                Section {
                     LabeledContent("SHA-256 先頭", value: proof.short)
                     if !lab.verified && proof.remaining >= 2 {
                         SecureField("PIV PIN（数字6〜8桁）", text: $pin)
                             .keyboardType(.numberPad).focused($focused)
                             .privacySensitive().disabled(!lab.busy.isEmpty)
                     }
-                } footer: {
+                } header: { Text("読み取った証明書") } footer: {
                     if !lab.verified {
                         Text("読取時点で残り\(proof.remaining)回。PIV PINはアプリ内で入力し、証明書が一致したカードにNFCで1回だけ渡します。不明な場合は入力しないでください。")
                     }
