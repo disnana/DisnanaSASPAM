@@ -13,7 +13,8 @@ mkdir -p "$app"
 cp ios/PIVLab/Info.plist "$app"
 cp ios/PIVLab/PIV*.png "$app/"
 plutil -lint "$app/Info.plist"
-xcrun -sdk iphoneos swiftc -swift-version 5 -parse-as-library -target arm64-apple-ios26.0 -Xlinker -no_adhoc_codesign -O -sdk "$(xcrun -sdk iphoneos --show-sdk-path)" ios/PIVLab/*.swift -o "$app/PIVLab"
+source ios/PIVLab/sdk.sh iphoneos arm64-apple-ios26.0
+xcrun -sdk iphoneos swiftc -swift-version 5 -parse-as-library -target arm64-apple-ios26.0 -Xlinker -no_adhoc_codesign -O -sdk "$(xcrun -sdk iphoneos --show-sdk-path)" -I "$base" -L "$base" -lYubiKit -lLogging -lz -Xlinker -dead_strip ios/PIVLab/*.swift -o "$app/PIVLab"
 xcrun lipo "$app/PIVLab" -verify_arch arm64
 cd "$work"
 ditto -ck --keepParent Payload "$out/PIVLab.ipa"
