@@ -2,7 +2,7 @@ name: Release
 
 on:
   push:
-    branches: [main]
+    branches: [main, "release/1.1.0-beta.5"]
     tags: ['v*']
     paths: [VERSION]
   pull_request:
@@ -41,6 +41,11 @@ jobs:
         run: |
           cargo test --locked --workspace
           cargo build --locked --release --workspace
+      - name: Native approval policy tests
+        run: |
+          python3 -m venv "$RUNNER_TEMP/native-tests"
+          "$RUNNER_TEMP/native-tests/bin/pip" install -r integrations/mobile/requirements.txt
+          "$RUNNER_TEMP/native-tests/bin/python" -m unittest discover -s integrations/mobile -v
       - name: Real PTY CLI menu regression
         run: python3 tests/integration/cli_pty.py target/release/saspam
       - name: Check native TLS and mobile configuration
@@ -57,7 +62,13 @@ jobs:
           TEST_RUNNER_KIND: ${{ runner.environment }}
         run: |
           sudo bash scripts/install-from-build.sh
-          bash tests/integration/mobile_switch.sh
+          set -o pipefail
+          bash tests/integration/mobile_switch.sh 2> >(tee "$RUNNER_TEMP/native-errors" >&2) || {
+            echo "::error::Native integration stopped. Check trial status and service logs."
+            for svc in saspam-mobile-verifier saspam-mobile-gateway saspamd; do echo "::error::$svc $(systemctl is-active "$svc")"; done
+            grep -E "TimeoutError|ValueError|AssertionError|Error:|failed|ERROR|not found|refused" "$RUNNER_TEMP/native-errors" | cut -c1-140 | head -6 | while IFS= read -r line; do echo "::error::${line//%/%25}"; done
+            exit 1
+          }
       - name: Assemble release bundle
         env:
           ARCH: ${{ matrix.arch }}
@@ -128,7 +139,7 @@ jobs:
             exit 0
           fi
           if [[ "$GITHUB_REF_TYPE" == "branch" ]]; then
-            [[ "$GITHUB_REF_NAME" == "main" ]] || exit 1
+            [[ "$GITHUB_REF_NAME" == "main" || ( "$GITHUB_REF_NAME" == "release/1.1.0-beta.5" && "$TAG" == "v1.1.0-beta.5" ) ]] || exit 1
             if [[ "$TAG" != *-* ]]; then
               # Stable tags require explicit, version-specific approval in-tree.
               [[ "$TAG" == "v1.0.0" ]] && grep -Fxq "$TAG" release/stable-approved || {
@@ -163,8 +174,8 @@ jobs:
             integrations/mobile/{gateway.py,verifier.py,requirements.txt} \
             systemd/saspam-mobile-{gateway,verifier}.service docs/iphone.md
           sha256sum DisnanaApproval.ipa saspam-*.tar.gz "$AUDIT_ASSET" "$MOBILE_ASSET" > SHA256SUMS
-          args=(--title "DisnanaSASPAM $TAG" --notes-file ../release/beta-4.md)
-          if [[ "$TAG" == *-* ]]; then args+=(--prerelease); fi
+          args=(--title "DisnanaSASPAM $TAG" --notes-file ../release/beta-5.md)
+          if [[ "$TAG" == *-* ]]; then args+=(--prerelease --latest=false); fi
           gh release create "$TAG" "${args[@]}" SHA256SUMS DisnanaApproval.ipa saspam-*.tar.gz "$AUDIT_ASSET" "$MOBILE_ASSET"
 
   verify-installer:

@@ -30,7 +30,7 @@ if [[ $mode == --manual ]]; then
   method() {
     local result
     result=$(/usr/local/bin/saspamd --check-config --config "$1") || return 1
-    if grep -q "^approval=hybrid-" <<<"$result"; then grep "^approval=hybrid-" <<<"$result"; elif grep -qx approval=mobile-v1 <<<"$result"; then echo mobile; else echo discord; fi
+    if grep -q "^approval=hybrid-" <<<"$result"; then grep "^approval=hybrid-" <<<"$result"; elif grep -qx approval=mobile-v2 <<<"$result"; then echo mobile; else echo discord; fi
   }
   live=$(method /etc/saspam/config.toml)
   saved=$(method "$BACKUP/config.toml")

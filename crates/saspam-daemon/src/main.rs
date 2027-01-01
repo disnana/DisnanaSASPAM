@@ -460,8 +460,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if args.iter().any(|arg| arg == "--check-config") {
         // Configuration-only validation; no sockets or background services started.
         println!("DisnanaSASPAM config valid (language={})", config.general.language);
-        if config.mobile.hybrid != "off" { println!("approval=hybrid-{}", config.mobile.hybrid); }
-        else if config.mobile.required { println!("approval=mobile-v1"); }
+        if config.mobile.hybrid != "off" { println!("approval=hybrid-native-{}", config.mobile.hybrid); }
+        else if config.mobile.required { println!("approval=mobile-v2"); }
         return Ok(());
     }
     let mobile_required = config.mobile.required;

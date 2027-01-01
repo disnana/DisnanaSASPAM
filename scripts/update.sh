@@ -63,7 +63,7 @@ APPROVAL=discord
 current_config=$(/usr/local/bin/saspamd --check-config --config /etc/saspam/config.toml)
 if grep -q '^approval=hybrid-' <<<"$current_config"; then
   APPROVAL=hybrid
-elif grep -qx approval=mobile-v1 <<<"$current_config"; then
+elif grep -qx approval=mobile-v2 <<<"$current_config"; then
   APPROVAL=mobile
 fi
 PAM_GATED=0
@@ -143,7 +143,7 @@ if [[ $APPROVAL == hybrid ]]; then
     exit 1
   }
 elif [[ $APPROVAL == mobile ]]; then
-  "$TX/bundle/saspamd" --check-config --config /etc/saspam/config.toml | grep -qx approval=mobile-v1 || {
+  "$TX/bundle/saspamd" --check-config --config /etc/saspam/config.toml | grep -qx approval=mobile-v2 || {
     echo 'Target does not support mobile approval. Switch and test Discord before downgrading.' >&2
     exit 1
   }
