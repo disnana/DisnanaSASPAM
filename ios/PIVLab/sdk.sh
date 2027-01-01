@@ -16,7 +16,7 @@ cp swift-log-*/LICENSE.txt "$app/SwiftLogLicense.txt"
 cp swift-log-*/NOTICE.txt "$app/SwiftLogNotice.txt"
 cp yubikit-swift-*/LICENSE "$app/YubiKitLicense.txt"
 compile=(xcrun -sdk "$sdk" swiftc -sdk "$(xcrun -sdk "$sdk" --show-sdk-path)" -target "$triple" -parse-as-library -emit-module -emit-library -static -whole-module-optimization -Osize)
-"${compile[@]}" -swift-version 5 -module-name Logging swift-log-*/Sources/Logging/*.swift -o libLogging.a
+"${compile[@]}" -swift-version 5 -module-name Logging -emit-module-path "$base/Logging.swiftmodule" swift-log-*/Sources/Logging/*.swift -o libLogging.a
 find yubikit-swift-*/YubiKit/YubiKit -type f -name '*.swift' -not -path '*.docc/*' > sources.txt
-"${compile[@]}" -swift-version 6 -module-name YubiKit -package-name YubiKit -I . -filelist sources.txt -o libYubiKit.a
+"${compile[@]}" -swift-version 6 -module-name YubiKit -emit-module-path "$base/YubiKit.swiftmodule" -package-name YubiKit -I . -filelist sources.txt -o libYubiKit.a
 )
