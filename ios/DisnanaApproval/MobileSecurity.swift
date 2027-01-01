@@ -1,36 +1,70 @@
+import UIKit
 import Foundation
-#if os(iOS)
-import AuthenticationServices
 import CryptoKit
 import LocalAuthentication
 import Security
-import UIKit
+import Network
 
-enum MobileError: LocalizedError {
-    case page(String)
-    case invalidInvite, storage(OSStatus), biometrics, missingKey, invalidCredential, noWindow
-    case network(Int), unexpectedReply, expired, alreadyRegistered, browserUnavailable, unsupportedKeyManagement
-
-    var errorDescription: String? {
-        switch self {
-        case .page(let message): message
-        case .invalidInvite: "このアプリの承認サーバー向けの招待を貼り付けてください。"
-        case .storage(let status): "端末のキーチェーンを操作できませんでした（\(status)）。"
-        case .biometrics: "Face IDまたはTouch IDを登録し、利用できる状態にしてください。"
-        case .missingKey: "端末鍵を利用できません。管理者に連絡してください。"
-        case .invalidCredential: "登録した外付けセキュリティキーを使用してください。"
-        case .noWindow: "YubiKey認証画面を表示できませんでした。SSH承認の画面に戻り、もう一度お試しください。"
-        case .network(403): "サーバーが要求を拒否しました。登録状態、権限、承認期限を確認してください。"
-        case .network(let status): "承認サーバーに接続できませんでした（HTTP \(status)）。"
-        case .unexpectedReply: "承認サーバーの応答を確認できませんでした。"
-        case .expired: "このSSH要求は期限切れです。"
-        case .alreadyRegistered: "この承認サーバーはすでに登録されています。"
-        case .browserUnavailable: "認証画面を開けませんでした。アプリを開き直してください。"
-        case .unsupportedKeyManagement: "このサーバーのキー管理機能を確認できません。"
-        }
-    }
+struct Issue: LocalizedError {
+    let text: String
+    init(_ text: String) { self.text = text }
+    var errorDescription: String? { text }
+}
+enum MobileError {
+    static let biometrics = Issue("Face IDを利用できません。設定とロック状態を確認してください。")
+    static let missingKey = Issue("端末鍵を利用できません。Face IDを変更した場合は再登録してください。")
+    static let alreadyRegistered = Issue("このサーバーは登録済みです。")
+    static func storage(_ code: OSStatus) -> Issue { Issue("端末鍵の保存領域を利用できません（\(code)）。") }
 }
 
+struct Invitation: Codable, Hashable {
+    let ip: String
+    let port: UInt16
+    let pin: String
+    let name: String
+    let pair_id: String
+    let ticket: String
+    var origin: String { "\(ip):\(port)" }
+    static func parse(_ text: String) throws -> Invitation {
+        guard text.utf8.count <= 4096,
+              let i = try? JSONDecoder().decode(Self.self, from: Data(text.utf8)),
+              let address = IPv4Address(i.ip), address.rawValue[0] == 100,
+              (64...127).contains(address.rawValue[1]), i.port > 0,
+              i.ip == address.rawValue.map({String($0)}).joined(separator: "."),
+              i.name.range(of: #"^[a-zA-Z0-9._-]{1,100}$"#, options:.regularExpression) != nil,
+              UUID(uuidString:i.pair_id)?.uuidString.lowercased() == i.pair_id,
+              Data(base64URL:i.pin)?.count == 32, Data(base64URL:i.ticket)?.count == 32
+        else { throw Issue("新しいiPhone連携用のQRまたは招待JSONを使用してください。") }
+        return i
+    }
+}
+struct Enrollment: Identifiable, Hashable, Codable {
+    let server: Invitation
+    let token: String
+    let fingerprint: String
+    var origin: String { server.origin }
+    var pairID: String { server.pair_id }
+    var id: String { pairID }
+}
+struct SSHRequest: Decodable, Identifiable, Hashable, Sendable {
+    let requestID: String
+    let serverName: String
+    let user: String
+    let remoteHost: String
+    let expiresUnix: Int64
+
+    var id: String { requestID }
+    var deadline: Date { Date(timeIntervalSince1970: TimeInterval(expiresUnix)) }
+
+    enum CodingKeys: String, CodingKey {
+        case requestID = "request_id"
+        case serverName = "server_name"
+        case user
+        case remoteHost = "remote_host"
+        case expiresUnix = "expires_unix"
+    }
+
+}
 extension Data {
     var base64URL: String {
         base64EncodedString().replacingOccurrences(of: "+", with: "-")
@@ -55,90 +89,15 @@ func digest(_ fields: String...) -> Data {
     return Data(SHA256.hash(data: input))
 }
 
-struct Invitation: Decodable {
-    let origin: String
-    let pairID: String
-    let ticket: String
-    let rpID: String?
-
-    enum CodingKeys: String, CodingKey {
-        case origin, ticket
-        case pairID = "pair_id"
-        case rpID = "rp_id"
-    }
-
-    static func parse(_ text: String) throws -> Invitation {
-        guard let invite = try? JSONDecoder().decode(Self.self, from: Data(text.utf8)),
-              let host = URL(string: invite.origin)?.host, host.utf8.count <= 253,
-              invite.rpID == nil || invite.rpID == host,
-              invite.origin == "https://\(host)",
-              host.range(of: #"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$"#,
-                         options: .regularExpression) != nil,
-              UUID(uuidString: invite.pairID) != nil,
-              Data(base64URL: invite.ticket)?.count == 32 else { throw MobileError.invalidInvite }
-        return invite
-    }
-}
-
-#endif
-
-struct Enrollment: Hashable, Codable, Sendable, Identifiable {
-    let origin: String
-    let pairID: String
-    let token: String
-    let credentialID: String
-    let fingerprint: String
-
-    var id: String { pairID }
-    var host: String { String(origin.dropFirst("https://".count)) }
-    var usesTailnet: Bool { host.hasSuffix(".ts.net") }
-    var displayName: String {
-        guard usesTailnet, let separator = host.firstIndex(of: ".") else { return host }
-        return String(host[..<separator])
-    }
-}
-
-struct FIDOKey: Decodable, Identifiable, Hashable, Sendable {
-    let id: String
-    let label: String
-}
-
-struct SSHRequest: Decodable, Identifiable, Hashable, Sendable {
-    let requestID: String
-    let serverName: String
-    let user: String
-    let remoteHost: String
-    let expiresUnix: Int64
-
-    var id: String { requestID }
-    var deadline: Date { Date(timeIntervalSince1970: TimeInterval(expiresUnix)) }
-
-    enum CodingKeys: String, CodingKey {
-        case requestID = "request_id"
-        case serverName = "server_name"
-        case user
-        case remoteHost = "remote_host"
-        case expiresUnix = "expires_unix"
-    }
-
-    #if os(iOS)
-    func challenge(for enrollment: Enrollment) -> Data {
-        digest("saspam-approve-v1", enrollment.origin, enrollment.pairID, requestID, serverName,
-               user, remoteHost, String(expiresUnix))
-    }
-    #endif
-}
-
-#if os(iOS)
 enum KeyStore {
     private static let profile: [String: Any] = [
         kSecClass as String: kSecClassGenericPassword,
         kSecAttrService as String: "DisnanaSASPAM",
-        kSecAttrAccount as String: "MobileEnrollment"
+        kSecAttrAccount as String: "NativeEnrollmentV2"
     ]
 
     private static func tag(_ pairID: String) -> Data {
-        Data("DisnanaSASPAM.approval.\(pairID)".utf8)
+        Data("DisnanaSASPAM.native.\(pairID)".utf8)
     }
 
     static func makeKey(pairID: String) throws -> SecKey {
@@ -174,7 +133,7 @@ enum KeyStore {
                      reason: String = "DisnanaSASPAMの端末鍵で署名") async throws -> Data {
         let context = LAContext()
         defer { context.invalidate() }
-        guard context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil) else {
+        guard context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil), context.biometryType == .faceID else {
             throw MobileError.biometrics
         }
         context.localizedFallbackTitle = ""
@@ -260,160 +219,119 @@ enum KeyStore {
     }
 }
 
-struct BrowserCredential: Decodable {
-    let id: String
-    let rawId: String
-    let type: String
-    let response: [String: String]
 
-    var json: [String: Any] {
-        ["id": id, "rawId": rawId, "type": type, "response": response]
-    }
+struct Reply: Decodable {
+    let ok: Bool
+    let requests: [SSHRequest]?
+    let status: String?
 }
 
-@MainActor
-final class KeyCeremony: NSObject, ASWebAuthenticationPresentationContextProviding {
-    private static let callbackScheme = "disnana-saspam-key"
-    private let window: UIWindow
-    private var session: ASWebAuthenticationSession?
-    private var completion: CheckedContinuation<URL, Error>?
+// One connection per request. Only the exact leaf certificate in the
+// administrator's QR is a trust anchor. Never fall back to system trust.
+final class Exchange: @unchecked Sendable {
+    private let queue = DispatchQueue(label:"com.disnana.approval.tls")
+    private let connection: NWConnection
+    private var result: CheckedContinuation<Reply, Error>?
+    private var buffer = Data()
 
-    init(window: UIWindow) {
-        self.window = window
+    private init(_ host: Invitation) {
+        let tls = NWProtocolTLS.Options()
+        sec_protocol_options_set_min_tls_protocol_version(tls.securityProtocolOptions, .TLSv13)
+        let pin = host.pin
+        sec_protocol_options_set_verify_block(tls.securityProtocolOptions, { _, trust, finish in
+            let value = sec_trust_copy_ref(trust).takeRetainedValue()
+            guard let chain = SecTrustCopyCertificateChain(value) as? [SecCertificate],
+                  let leaf = chain.first else { finish(false); return }
+            finish(Data(SHA256.hash(data: SecCertificateCopyData(leaf) as Data)).base64URL == pin)
+        }, queue)
+        connection = NWConnection(host: .ipv4(IPv4Address(host.ip)!),
+            port: NWEndpoint.Port(rawValue:host.port)!, using:NWParameters(tls:tls))
     }
-
-    func perform(origin: String, challenge: Data, registrationID: String? = nil,
-                 credentials: [String] = []) async throws -> BrowserCredential {
-        guard var components = URLComponents(string: origin + AuthenticationPage.path) else {
-            throw MobileError.invalidInvite
+    private func end(_ response: Result<Reply,Error>) {
+        guard let continuation = result else { return }
+        result = nil
+        connection.stateUpdateHandler = nil
+        connection.cancel()
+        continuation.resume(with: response)
+    }
+    private func receive() {
+        connection.receive(minimumIncompleteLength:1, maximumLength:65536) { data,_,done,error in
+            if let data { self.buffer.append(data) }
+            guard self.buffer.count <= 65536 else { self.end(.failure(Issue("応答が大きすぎます。"))); return }
+            if self.buffer.last == 10, let reply = try? JSONDecoder().decode(Reply.self, from:self.buffer) {
+                self.end(reply.ok ? .success(reply) : .failure(Issue("サーバーが要求を拒否しました。端末の有効化と承認期限を確認してください。")))
+            } else if done || error != nil {
+                self.end(.failure(Issue("サーバーからの応答を確認できません。")))
+            } else { self.receive() }
         }
-        let state = try KeyStore.randomToken().base64URL
-        let mode = registrationID == nil ? "get" : "create"
-        let handle = registrationID.map { Data($0.utf8).base64URL } ?? credentials.first ?? ""
-        let keys = credentials.joined(separator: ",")
-        components.fragment = "mode=\(mode)&challenge=\(challenge.base64URL)&handle=\(handle)&keys=\(keys)&state=\(state)"
-        guard let url = components.url else { throw MobileError.invalidInvite }
-        defer { session = nil }
-        let callback: URL = try await withCheckedThrowingContinuation { continuation in
-            completion = continuation
-            let session = ASWebAuthenticationSession(url: url, callbackURLScheme: Self.callbackScheme) { [weak self] url, error in
-                Task { @MainActor in
-                    if let error { self?.finish(.failure(error)) }
-                    else if let url { self?.finish(.success(url)) }
-                    else { self?.finish(.failure(MobileError.invalidCredential)) }
+    }
+    static func send(_ host: Invitation, _ body: [String:Any]) async throws -> Reply {
+        let call = Exchange(host)
+        let data = try JSONSerialization.data(withJSONObject:body) + Data([10])
+        return try await withCheckedThrowingContinuation { continuation in
+            call.queue.async {
+                call.result = continuation
+                call.connection.stateUpdateHandler = { state in
+                    switch state {
+                    case .ready:
+                        call.connection.send(content:data, completion:.contentProcessed { error in
+                            if error != nil { call.end(.failure(Issue("送信できませんでした。"))) }
+                            else { call.receive() }
+                        })
+                    case .failed:
+                        call.end(.failure(Issue("接続できません。Tailscaleとサーバー証明書を確認してください。")))
+                    default: break
+                    }
                 }
-            }
-            self.session = session
-            session.presentationContextProvider = self
-            session.prefersEphemeralWebBrowserSession = true
-            if !session.start() { finish(.failure(MobileError.browserUnavailable)) }
-        }
-
-        guard callback.scheme == Self.callbackScheme,
-              callback.host == "credential", callback.path.isEmpty,
-              let items = URLComponents(url: callback, resolvingAgainstBaseURL: false)?.queryItems,
-              items.count == 2,
-              items.first(where: { $0.name == "state" })?.value == state,
-              let encoded = items.first(where: { $0.name == "result" })?.value,
-              encoded.utf8.count <= 10_000, let data = Data(base64URL: encoded),
-              let credential = try? JSONDecoder().decode(BrowserCredential.self, from: data),
-              credential.type == "public-key", credential.rawId == credential.id,
-              Data(base64URL: credential.id)?.isEmpty == false,
-              (registrationID == nil ? credentials.contains(credential.id) : !credentials.contains(credential.id))
-        else { throw MobileError.invalidCredential }
-        return credential
-    }
-
-    private func finish(_ result: Result<URL, Error>) {
-        let pending = completion
-        completion = nil
-        pending?.resume(with: result)
-    }
-
-    func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor { window }
-}
-
-private final class NoRedirects: NSObject, URLSessionTaskDelegate {
-    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
-                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
-        completionHandler(nil)
-    }
-}
-
-enum ApprovalAPI {
-    struct Reply: Decodable {
-        let ok: Bool
-        let status: String?
-        let requests: [SSHRequest]?
-        let keys: [FIDOKey]?
-        let keyVersion: Int?
-        let keyDeadline: Int64?
-
-        enum CodingKeys: String, CodingKey {
-            case ok, status, requests, keys
-            case keyVersion = "key_version"
-            case keyDeadline = "key_deadline"
-        }
-    }
-
-    private static let session = URLSession(configuration: .ephemeral, delegate: NoRedirects(), delegateQueue: nil)
-    // Only fetch public assets. Never retry a registration, assertion or signed POST.
-    static func checkPage(_ origin: String) async throws {
-        guard let url = URL(string: origin + AuthenticationPage.path), url.scheme == "https",
-              let host = url.host else { throw MobileError.invalidInvite }
-        for attempt in 0...1 {
-            do {
-                async let html: Void = checkAsset(url, script: false)
-                async let js: Void = checkAsset(url.appendingPathExtension("js"), script: true)
-                _ = try await (html, js)
-                try Task.checkCancellation()
-                return
-            } catch let error as URLError {
-                try Task.checkCancellation()
-                if attempt == 0 && AuthenticationPage.retry(error.code) {
-                    try await Task.sleep(for: .milliseconds(550))
-                    continue
-                }
-                throw MobileError.page(AuthenticationPage.guidance(host: host, code: error.code))
+                call.queue.asyncAfter(deadline:.now()+10) { call.end(.failure(Issue("接続がタイムアウトしました。"))) }
+                call.connection.start(queue:call.queue)
             }
         }
     }
+}
 
-    private static func checkAsset(_ url: URL, script: Bool) async throws {
-        let request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 5)
-        let (stream, response) = try await session.bytes(for: request)
-        defer { stream.task.cancel() }
-        guard let reply = response as? HTTPURLResponse, reply.url == url else {
-            throw MobileError.unexpectedReply
+extension Enrollment {
+    static func register(_ i: Invitation) async throws -> Enrollment {
+        guard try !KeyStore.load().contains(where: { $0.origin == i.origin || $0.id == i.pair_id }) else {
+            throw MobileError.alreadyRegistered
         }
-        let advice = (url.host?.hasSuffix(".ts.net") == true ? "Tailscale Serve" : "HTTPSの転送先")
-            + "と saspam-mobile-gateway を確認してください。"
-        guard reply.statusCode == 200 else {
-            throw MobileError.page("認証ページに接続できません（HTTP \(reply.statusCode)）。" + advice)
-        }
-        var data = Data()
-        for try await byte in stream {
-            guard data.count < 65536 else { throw MobileError.unexpectedReply }
-            data.append(byte)
-        }
-        guard AuthenticationPage.accepts(script: script, mime: reply.mimeType, data: data) else {
-            throw MobileError.page("SSH承認用のページを取得できません。" + advice)
+        let key = try KeyStore.makeKey(pairID:i.pair_id)
+        do {
+            let device = try KeyStore.publicKey(key).base64URL
+            let token = try KeyStore.randomToken()
+            let hash = Data(SHA256.hash(data:token)).base64URL
+            let payload = digest("saspam-enroll-v2", i.pin, i.pair_id, i.ticket, device, hash)
+            let sig = try await KeyStore.sign(payload, pairID:i.pair_id, reason:"\(i.name) にこのiPhoneを登録")
+            _ = try await Exchange.send(i, ["action":"enroll","body":["pair_id":i.pair_id,
+                "ticket":i.ticket,"device":device,"token_hash":hash,"device_signature":sig.base64URL]])
+            let server = Invitation(ip:i.ip,port:i.port,pin:i.pin,name:i.name,pair_id:i.pair_id,ticket:"")
+            let printID = digest("saspam-pair-v2",i.pin,i.pair_id,device,hash).map { String(format:"%02x",$0) }.joined()
+            let pair = Enrollment(server:server,token:token.base64URL,fingerprint:printID)
+            try KeyStore.save(pair)
+            return pair
+        } catch {
+            try? KeyStore.deleteKey(pairID:i.pair_id)
+            throw error
         }
     }
-
-
-    static func post(_ action: String, origin: String, body: [String: Any]) async throws -> Reply {
-        guard let url = URL(string: "\(origin)/mobile/v1/\(action)") else { throw MobileError.invalidInvite }
-        var request = URLRequest(url: url, timeoutInterval: 10)
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try JSONSerialization.data(withJSONObject: body)
-        let (data, response) = try await session.data(for: request)
-        guard let response = response as? HTTPURLResponse else { throw MobileError.unexpectedReply }
-        guard response.statusCode == 200 else { throw MobileError.network(response.statusCode) }
-        let result = try JSONDecoder().decode(Reply.self, from: data)
-        guard result.ok else { throw MobileError.unexpectedReply }
-        return result
+    func pending() async throws -> [SSHRequest] {
+        let reply = try await Exchange.send(server, ["action":"pending","pair_id":id,"token":token])
+        guard let requests = reply.requests else { throw Issue("承認一覧を取得できません。") }
+        return requests.filter { $0.deadline > Date() }
+    }
+    @MainActor func decide(_ r: SSHRequest, allow: Bool) async throws -> String {
+        guard r.deadline > Date() else { throw Issue("期限が切れました。") }
+        let action = allow ? "approve" : "deny"
+        let payload = digest("saspam-decision-v2",server.pin,id,action,r.id,r.serverName,r.user,r.remoteHost,String(r.expiresUnix))
+        let sig = try await KeyStore.sign(payload,pairID:id,reason:"\(r.user)@\(r.serverName) へのSSH接続を" + (allow ? "承認" : "拒否"))
+        guard r.deadline > Date(), UIApplication.shared.applicationState == .active else {
+            throw Issue("有効期限または画面の状態が変わったため送信しませんでした。")
+        }
+        let proof = ["pair_id":id,"token":token,"device_signature":sig.base64URL]
+        let reply = try await Exchange.send(server,["action":action,"request_id":r.id,"proof":proof])
+        guard let status = reply.status, (allow ? ["approved","pending"] : ["denied"]).contains(status) else {
+            throw Issue("結果を確認できません。サーバーの記録を確認してください。")
+        }
+        return status == "pending" ? "ほかの承認待ち" : (allow ? "承認済み" : "拒否済み")
     }
 }
-#endif
