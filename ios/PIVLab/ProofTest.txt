@@ -3,6 +3,15 @@ import Security
 
 @main struct ProofTest {
     static func main() throws {
+        let q = try Candidate.lookup("test-token")
+        precondition(q[kSecAttrAccessGroup as String] == nil)
+        precondition(q[kSecAttrTokenID as String] as? String == "test-token")
+        precondition(q[kSecClass as String] as? String == kSecClassIdentity as String)
+        do {
+            _ = try Candidate.lookup("")
+            fatalError("Unscoped lookup accepted")
+        } catch is Problem {}
+        print("Token-scoped Keychain query OK")
         for (kind,size) in [(kSecAttrKeyTypeECSECPrimeRandom,256),(kSecAttrKeyTypeRSA,2048)] {
             let attrs = [kSecAttrKeyType as String:kind as String, kSecAttrKeySizeInBits as String:size] as [String:Any]
             let key = SecKeyCreateRandomKey(attrs as CFDictionary,nil)!

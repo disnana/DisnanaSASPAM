@@ -1,6 +1,7 @@
 import Foundation
 import CryptoKit
 import Security
+import LocalAuthentication
 
 struct Problem: LocalizedError {
     let message: String
@@ -12,7 +13,6 @@ struct Candidate: Identifiable {
     let id: String
     let identity: SecIdentity
     let publicKey: SecKey
-    var short: String { String(id.prefix(12)) }
 
     init(_ identity: SecIdentity) throws {
         var cert: SecCertificate?
@@ -26,21 +26,49 @@ struct Candidate: Identifiable {
             .map { String(format: "%02x", $0) }.joined()
     }
 
-    static func find(_ token: String) throws -> [Candidate] {
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassIdentity,
-            kSecAttrAccessGroup as String: kSecAttrAccessGroupToken,
+    // Let Security determine the caller's allowed groups. Never search
+    // without a token ID, including when no matching identities exist.
+    static func lookup(_ token: String, kind: CFString = kSecClassIdentity) throws -> [String: Any] {
+        guard !token.isEmpty else { throw Problem("カードIDが空のため検索を中止しました。") }
+        return [
+            kSecClass as String: kind,
             kSecAttrTokenID as String: token,
             kSecMatchLimit as String: kSecMatchLimitAll,
             kSecReturnRef as String: true
         ]
+    }
+
+    static func find(_ token: String) throws -> [Candidate] {
+        let query = try lookup(token)
         var result: CFTypeRef?
         let status = SecItemCopyMatching(query as CFDictionary, &result)
         if status == errSecItemNotFound { return [] }
-        guard status == errSecSuccess, let items = result as? [SecIdentity] else {
+        guard status == errSecSuccess else {
+            if status == errSecMissingEntitlement {
+                // Read-only diagnostics on the same card. No PIN or signature requests.
+                let detail = diagnostic(token)
+                throw Problem("iOSが証明書と鍵の検索を拒否（OSStatus \(status)）。\(detail) PINの変更は不要です。")
+            }
             throw Problem("Keychainの証明書検索に失敗（OSStatus \(status)）")
         }
+        guard let items = result as? [SecIdentity] else {
+            throw Problem("Keychainから想定外の形式の応答を受け取りました。")
+        }
         return try items.map { try Candidate($0) }
+    }
+
+    static func diagnostic(_ token: String) -> String {
+        func check(_ kind: CFString) -> String {
+            guard var q = try? lookup(token, kind: kind) else { return "未実施" }
+            q.removeValue(forKey: kSecReturnRef as String)
+            q[kSecMatchLimit as String] = kSecMatchLimitOne
+            let context = LAContext()
+            context.interactionNotAllowed = true
+            q[kSecUseAuthenticationContext as String] = context
+            if kind == kSecClassKey { q[kSecAttrKeyClass as String] = kSecAttrKeyClassPrivate }
+            return String(SecItemCopyMatching(q as CFDictionary, nil))
+        }
+        return "照会結果　証明書 \(check(kSecClassCertificate)) ／ 鍵 \(check(kSecClassKey))。"
     }
 
     func signTest(token: String) throws -> String {

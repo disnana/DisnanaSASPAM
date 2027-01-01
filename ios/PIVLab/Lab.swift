@@ -39,7 +39,7 @@ struct Record: Codable {
     }
 
     var report: String {
-        (["PIV Lab 0.1 / iOS " + UIDevice.current.systemVersion] + entries +
+        (["PIV Lab 0.2 / iOS " + UIDevice.current.systemVersion] + entries +
             (observation.isEmpty ? [] : ["実機での確認　" + observation])).joined(separator: "\n")
     }
 
@@ -86,7 +86,7 @@ struct Record: Codable {
     }
     private func stop(_ error: Error) {
         failed = true
-        if let problem = error as? Problem { message = problem.message }
+        if let problem = error as? Problem { message = stage + "　" + problem.message }
         else {
             let ns = error as NSError
             message = "\(stage) で停止（\(ns.domain) \(ns.code)）。PINが不明な場合は再試行しないでください。"
@@ -118,6 +118,11 @@ struct Record: Codable {
                 guard fresh.count <= 1 else { throw Problem("複数のカードを検出しました。1枚だけで試してください。") }
                 if let token = fresh.first {
                     if let prior = detected, prior != token { throw Problem("読み取り中にカードが変わりました。") }
+                    if detected == nil {
+                        log("03 新規トークン検出")
+                        stage = "04 証明書検索"
+                        busy = stage
+                    }
                     detected = token
                     found = try Candidate.find(token)
                     if !found.isEmpty { break }
@@ -127,8 +132,8 @@ struct Record: Codable {
             guard let token = detected else {
                 throw Problem("新しいカードを検出できません。既存の登録は上書きしません。")
             }
-            log("03 新規トークン検出")
             guard !found.isEmpty else {
+                log(Candidate.diagnostic(token))
                 throw Problem("カードは認識しましたが、利用可能なPIV証明書と鍵が見つかりません。")
             }
             let ids = Set(found.map(\.id)).sorted()
@@ -162,13 +167,17 @@ struct Record: Codable {
             guard Self.registry.registeredSmartCardTokens.contains(r.token) else {
                 throw Problem("iOSに登録がありません。環境を再確認してください。")
             }
-            stage = "07 署名と検証"
-            busy = "署名を待っています"
-            let result = try await Task.detached(priority: .userInitiated) {
+            let candidate = try await Task.detached(priority: .userInitiated) {
                 guard let candidate = try Candidate.find(r.token).first(where: { $0.id == r.cert }) else {
                     throw Problem("登録後の証明書をKeychainから取得できません。")
                 }
-                return try candidate.signTest(token: r.token)
+                return candidate
+            }.value
+            log("06 登録証明書が一致")
+            stage = "07 署名と検証"
+            busy = "署名を待っています"
+            let result = try await Task.detached(priority: .userInitiated) {
+                try candidate.signTest(token: r.token)
             }.value
             verified = true
             log("07 " + result + " 署名・検証成功／変更データ拒否")
