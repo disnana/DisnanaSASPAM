@@ -1,10 +1,18 @@
 # DisnanaSASPAM
 
+**Bark**　Open `sudo saspam bark` to manage up to eight recipients, choose which connection details to send, and test delivery.
+
+**iPhone + YubiKey**　After updating, open `sudo saspam` → 10. iPhone management → 1. Initial setup and pairing. Choose Discord, iPhone, both or either. Either permits login with Discord alone.
+
+> **v1.1.0-beta.3** · Test environments only. Stable remains v1.0.0. The v1.0.0 update menu lists this beta. Avoid `--latest` if you want to stay on stable. [GitHub Release](https://github.com/disnana/DisnanaSASPAM/releases/tag/v1.1.0-beta.3)
+
 [**日本語**](README.md) | **English**
 
 **Disnana Simple Advanced Security PAM** adds an explicit Discord approval gate **after successful primary SSH authentication** and before granting an SSH session on Ubuntu. The PAM component, approval coordinator, and management CLI are written in Rust; the Discord adapter runs as an unprivileged Python service.
 
-> **v1.0.0 · First stable functionality release.** This project has not passed an independent security audit and is **not recommended for production SSH servers**. GitHub Actions tests real SSH/PAM approval flows on Ubuntu, but real Discord Gateway end-to-end behavior, hardware FIDO, and recovery with an enabled production PAM gate require additional testing. Keep an existing administrative SSH session and an out-of-band console before enabling it.
+[Experimental iPhone + YubiKey approval](docs/iphone-yubikey.md)
+
+> **v1.1.0-beta.3 · Experimental prerelease.** This project has not passed an independent security audit and is **not recommended for production SSH servers**. GitHub Actions tests real SSH/PAM approval flows on Ubuntu, but real Discord Gateway end-to-end behavior, hardware FIDO, and recovery with an enabled production PAM gate require additional testing. Keep an existing administrative SSH session and an out-of-band console before enabling it.
 
 ## What it does
 
@@ -13,7 +21,7 @@
 - **Role-based Discord approval:** accepts one or more comma-separated approval role IDs. A member must have **at least one** role *and* channel visibility in the expected guild/channel to approve or deny.
 - **Japanese or English:** choose a language during setup and change it later. The core CLI, Discord embeds/buttons, and ntfy/Bark notification text follow the setting.
 - **Minimal approval interaction:** Discord button clicks are silently acknowledged; the bot edits the original embed and disables completed buttons, without success follow-up messages.
-- **Optional notifications:** ntfy.sh and Bark **deliver alerts only**. They do not grant SSH access; a VPN-backed web approval UI is not available in v1.0.0.
+- **Optional notifications:** ntfy.sh and Bark **deliver alerts only**. They do not grant SSH access; a VPN-backed web approval UI is not available in v1.1.0-beta.3.
 - **Fail Closed:** denial, expiration, coordinator failure, or unavailable Discord approval never automatically grants login.
 - **Operator controls:** interactive terminal menu, targeted configuration changes, notification tests, opt-in OpenSSH connection limits, and a staged update/rollback mechanism.
 
@@ -37,10 +45,10 @@ The Discord bot connects to Discord normally; Tailscale or NetBird is **not requ
 
 Supported **test targets:** Ubuntu 22.04 / 24.04 on amd64 or arm64 with systemd and OpenSSH Server. The source code also targets newer Ubuntu versions, but not every version is verified by the current CI matrix.
 
-Install the **published v1.0.0 release** by specifying its version. The stable release designation is not an independent audit or a guarantee of production safety:
+Install the **published v1.1.0-beta.3 release** by specifying its version. This prerelease is not an independent audit or a guarantee of production safety:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/disnana/DisnanaSASPAM/main/scripts/install.sh | sudo bash -s -- --version v1.0.0
+curl -fsSL https://raw.githubusercontent.com/disnana/DisnanaSASPAM/v1.1.0-beta.3/scripts/install.sh | sudo bash -s -- --version v1.1.0-beta.3
 ```
 
 The installer downloads the Release archive and checks the published `SHA256SUMS`. **Installing does not enable the PAM gate.** Omitting `--version` selects GitHub's latest stable Release. Use the explicit version above to pin the installation. For an existing installation, follow the update instructions below.
@@ -116,7 +124,7 @@ Changes that restart services while SASPAM's SSH hook is enabled can temporarily
 
 Bark and ntfy providers are external services; consider privacy implications before sending source-IP or hostname metadata. Never put a Bark device key or Discord bot token on the command line or in Git.
 
-### Authentication method display (v1.0.0)
+### Authentication method display (v1.1.0-beta.3)
 
 **Hidden by default.** Pending and completed Discord approval cards omit the authentication-method field entirely, including Unknown, on both new and upgraded installations. The PAM/Discord authorization gate is unchanged
 
@@ -136,11 +144,11 @@ When the SSH PAM gate is active, add `--ack-interruption` because the Discord Bo
 
 An independent, read-only [release asset](docs/ssh-auth-audit.md) derived from the operator's earlier SSH log monitor classifies `Accepted password`, `Accepted publickey`, and ECDSA-SK/Ed25519-SK key types without replacing Ubuntu's OpenSSH. It is **opt-in and not installed or started automatically**.
 
-**This does not provide authentication methods before approval.** v1.0.0 hides the field by default, and this audit tool cannot resolve Unknown in experimental display mode. Real Ubuntu SSH/PAM probes found that `Accepted` log records reached the reader only after the approval gate had been released, so no pre-approval method is inferred. Follow [the manual SHA-256 checked procedure](docs/ssh-auth-audit.md).
+**This does not provide authentication methods before approval.** v1.1.0-beta.3 hides the field by default, and this audit tool cannot resolve Unknown in experimental display mode. Real Ubuntu SSH/PAM probes found that `Accepted` log records reached the reader only after the approval gate had been released, so no pre-approval method is inferred. Follow [the manual SHA-256 checked procedure](docs/ssh-auth-audit.md).
 
 ### Discover and select Releases without a version number
 
-**The alpha.4 CLI does not support versionless selection.** Use the version-pinned v1.0.0 update instructions below. From alpha.5 onward, `sudo saspam update` can discover Releases for you
+**The alpha.4 CLI does not support versionless selection.** Use the version-pinned v1.1.0-beta.3 update instructions below. From alpha.5 onward, `sudo saspam update` can discover Releases for you
 
 
 ```bash
@@ -149,7 +157,7 @@ sudo saspam update --list      # View available versions and installed status
 sudo saspam update --latest    # Automatically select the newest compatible Release
 ```
 
-The interactive menu also offers the Release picker. **The updater's `--latest` includes prereleases** when selecting the newest compatible Release. Use `--version v1.0.0` to select this stable version. Older versions require explicit downgrade confirmation; reinstalling the current version requires `--allow-reinstall`. The selected version then uses the existing fail-closed update/rollback process
+The interactive menu also offers the Release picker. **The updater's `--latest` includes prereleases** when selecting the newest compatible Release. Use `--version v1.1.0-beta.3` to select this beta. Older versions require explicit downgrade confirmation; reinstalling the current version requires `--allow-reinstall`. The selected version then uses the existing fail-closed update/rollback process
 
 ## Updating and rolling back
 
@@ -158,11 +166,11 @@ The interactive menu also offers the Release picker. **The updater's `--latest` 
 To upgrade an older version that includes the updater:
 
 ```bash
-sudo saspam update --version v1.0.0 --dry-run
-sudo saspam update --version v1.0.0
+sudo saspam update --version v1.1.0-beta.3 --dry-run
+sudo saspam update --version v1.1.0-beta.3
 ```
 
-If v1.0.0 is already installed, add `--allow-reinstall` only for an intentional reinstall (also required for a same-version `--dry-run`). An older target requires `--allow-downgrade`; select only a version whose compatibility you have reviewed. Downgrading to an alpha is not the normal update path.
+If this beta is already installed, add `--allow-reinstall` only for an intentional reinstall (also required for a same-version `--dry-run`). An older target requires `--allow-downgrade`; select only a version whose compatibility you have reviewed. Downgrading to an alpha is not the normal update path.
 
 Only if you need to undo the previous committed update:
 
@@ -201,7 +209,7 @@ sudo journalctl -u saspamd -u saspam-discord -n 100 --no-pager
 
 The bot's service is `saspam-discord`. A stopped bot causes approval requests to expire without allowing entry; a stopped daemon causes immediate PAM-side denial. The coordinator status check is **not** a substitute for testing a real Discord approval.
 
-Neither GitHub Actions tests nor checksum verification are a security certification. Hardware FIDO, full live Discord E2E, enabled-PAM failure injection, signed/provenance-verified releases, and independent security review remain unfinished in v1.0.0. Production SSH deployment is not recommended. Docker isolation and VPN-backed Bark/ntfy approval are **not shipped** in v1.0.0.
+Neither GitHub Actions tests nor checksum verification are a security certification. Hardware FIDO, full live Discord E2E, enabled-PAM failure injection, signed/provenance-verified releases, and independent security review remain unfinished in v1.1.0-beta.3. Production SSH deployment is not recommended. Docker isolation and VPN-backed Bark/ntfy approval are **not shipped** in v1.1.0-beta.3.
 
 ## Documentation / ドキュメント
 

@@ -1,8 +1,10 @@
-# インストール・セットアップ（v1.0.0）
+# インストール・セットアップ（v1.1.0-beta.3）
+
+> **v1.1.0-beta.3** は検証用です。安定版は v1.0.0 です。v1.0.0 の更新メニューと `--latest` もこのベータを選択できます。安定版を維持する場合は `--latest` を使用しないでください。[GitHub Release](https://github.com/disnana/DisnanaSASPAM/releases/tag/v1.1.0-beta.3)
 
 **日本語** | [English](en/installation.md) · [ドキュメント一覧](README.md) · [README](../README.md)
 
-> **v1.0.0 / 正式リリース**。独立したセキュリティ監査は未完了です。**本番SSHへ導入しないでください**。まず使い捨てUbuntu VMで検証し、SSHに依存しない復旧用コンソールと別の管理セッションを確保してください。
+> **v1.1.0-beta.3 / プレリリース**。独立したセキュリティ監査は未完了です。**本番SSHへ導入しないでください**。まず使い捨てUbuntu VMで検証し、SSHに依存しない復旧用コンソールと別の管理セッションを確保してください。
 
 ## 前提
 
@@ -10,10 +12,10 @@ Ubuntu 22.04 / 24.04（amd64 / arm64）がCIの実SSH/PAMテスト対象です�
 
 ## 公開版のインストール
 
-テスト用Ubuntuへの新規導入は、公開中のv1.0.0を指定します。正式版という区分は本番運用の安全性を保証しません
+テスト用Ubuntuへの新規導入は、試験版のv1.1.0-beta.3を指定します。試験版という区分は本番運用の安全性を保証しません
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/disnana/DisnanaSASPAM/main/scripts/install.sh | sudo bash -s -- --version v1.0.0
+curl -fsSL https://raw.githubusercontent.com/disnana/DisnanaSASPAM/v1.1.0-beta.3/scripts/install.sh | sudo bash -s -- --version v1.1.0-beta.3
 ```
 
 インストールだけではSSHのPAM保護を有効化しません。`--version`を省略するとGitHubの最新の正式Releaseを取得します。版を固定するには上記の指定を使ってください。SHA-256チェックサム照合は発行者の独立した署名確認とは異なるため、rootで実行する前にスクリプトの内容を確認してください。PAM保護中の上書きは拒否されます。既存環境には[更新ガイド](updates.md)を使ってください
@@ -106,7 +108,7 @@ sudo saspam notify test bark
 
 ### 初期バージョンからの更新
 
-alpha.3以前には更新コマンドがありません。alpha.4以降ではPAMを無効化せず `sudo saspam update --version v1.0.0` を利用できます。設定互換性と復旧経路を確認し、[更新ガイド](updates.md)の事前検証・旧版移行手順に従ってください
+alpha.3以前には更新コマンドがありません。alpha.4以降ではPAMを無効化せず `sudo saspam update --version v1.1.0-beta.3` を利用できます。設定互換性と復旧経路を確認し、[更新ガイド](updates.md)の事前検証・旧版移行手順に従ってください
 
 ## 安全に設定を変更するには
 
@@ -114,7 +116,7 @@ alpha.3以前には更新コマンドがありません。alpha.4以降ではPAM
 
 [更新・ダウングレード](updates.md) · [復旧手順](recovery.md) · [English version](en/installation.md)
 
-## v1.0.0：認証方式欄は標準で非表示
+## v1.1.0-beta.3：認証方式欄は標準で非表示
 
 **標準設定では認証方式欄を表示しません**。「不明」の欄も出しません。新規導入・更新とも設定が未指定ならOFFです。PAMとDiscordの承認判定は変わりません
 

@@ -38,6 +38,8 @@ if [[ -z "$TAG" ]]; then
 fi
 [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?$ ]] || { echo 'Invalid release tag' >&2; exit 1; }
 ASSET="saspam-${TAG}-linux-${ARCH}.tar.gz"
+# Keep this opt-in beta out of v1.0.0's automatic updater.
+if [[ "$TAG" == v1.1.0-beta.1 ]]; then ASSET="saspam-beta-$TAG-linux-$ARCH.tar.gz"; fi
 BASE="https://github.com/${REPO}/releases/download/${TAG}"
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT

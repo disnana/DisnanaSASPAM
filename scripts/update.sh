@@ -59,23 +59,40 @@ if [[ -n "$CURRENT" ]]; then
     echo 'Downgrade requires --allow-downgrade' >&2; exit 1;
   fi
 fi
+APPROVAL=discord
+current_config=$(/usr/local/bin/saspamd --check-config --config /etc/saspam/config.toml)
+if grep -q '^approval=hybrid-' <<<"$current_config"; then
+  APPROVAL=hybrid
+elif grep -qx approval=mobile-v1 <<<"$current_config"; then
+  APPROVAL=mobile
+fi
 PAM_GATED=0
 if grep -Fqx 'account required /usr/local/lib/security/pam_saspam.so # DisnanaSASPAM-managed' /etc/pam.d/sshd 2>/dev/null; then
   PAM_GATED=1
 fi
 if (( PAM_GATED && SKIP_TEST )); then
-  echo 'Cannot skip Discord approval test while PAM is enabled' >&2; exit 1
+  echo 'Cannot skip SSH approval test while PAM is enabled' >&2; exit 1
 fi
 if (( PAM_GATED )); then
-  systemctl is-active --quiet saspamd.service && systemctl is-active --quiet saspam-discord.service || {
+  services=(saspamd.service saspam-discord.service)
+  if [[ $APPROVAL == mobile ]]; then
+    services=(saspamd.service saspam-mobile-verifier.service saspam-mobile-gateway.service)
+  elif [[ $APPROVAL == hybrid ]]; then
+    services+=(saspam-mobile-verifier.service saspam-mobile-gateway.service)
+  fi
+  for service in "${services[@]}"; do
+    systemctl is-active --quiet "$service" || {
     echo 'Existing PAM gate is enabled but services are unhealthy. Use a recovery console; refusing update.' >&2
     exit 1
-  }
+    }
+  done
 fi
 for program in curl tar sha256sum python3 systemd-run systemctl timeout; do
   command -v "$program" >/dev/null || { echo "Missing dependency: $program" >&2; exit 1; }
 done
 ASSET="saspam-$TAG-linux-$ARCH.tar.gz"
+# Keep this opt-in beta out of v1.0.0's automatic updater.
+if [[ "$TAG" == v1.1.0-beta.1 ]]; then ASSET="saspam-beta-$TAG-linux-$ARCH.tar.gz"; fi
 BASE="https://github.com/disnana/DisnanaSASPAM/releases/download/$TAG"
 TX=$(mktemp -d /var/lib/saspam/transactions/tx-XXXXXXXX)
 id=$(basename "$TX")
@@ -119,16 +136,30 @@ for part in saspam saspamd pam_saspam.so bot.py requirements.txt saspamd.service
 done
 # Refuse incompatible versions before stopping either service.
 bash -c 'exec "$1" --check-config --config /etc/saspam/config.toml' bash "$TX/bundle/saspamd"
+if [[ $APPROVAL == hybrid ]]; then
+  expected=$(grep '^approval=hybrid-' <<<"$current_config")
+  "$TX/bundle/saspamd" --check-config --config /etc/saspam/config.toml | grep -Fxq "$expected" || {
+    echo 'Switch and test a compatible approval method before leaving hybrid mode.' >&2
+    exit 1
+  }
+elif [[ $APPROVAL == mobile ]]; then
+  "$TX/bundle/saspamd" --check-config --config /etc/saspam/config.toml | grep -qx approval=mobile-v1 || {
+    echo 'Target does not support mobile approval. Switch and test Discord before downgrading.' >&2
+    exit 1
+  }
+fi
 python3 -m py_compile "$TX/bundle/bot.py"
 if (( DRY_RUN )); then
   echo "Release $TAG / $ARCH checksum and archive validation passed. No changes made."
   exit 0
 fi
+if [[ $APPROVAL != mobile && ! -f /etc/saspam/discord.env ]]; then
+  echo 'Discord configuration missing' >&2; exit 1
+fi
 for part in /usr/local/bin/saspam /usr/local/bin/saspamd \
   /usr/local/lib/security/pam_saspam.so /opt/saspam/discord/bot.py \
   /opt/saspam/discord/requirements.txt /etc/systemd/system/saspamd.service \
-  /etc/systemd/system/saspam-discord.service /etc/saspam/config.toml \
-  /etc/saspam/discord.env; do
+  /etc/systemd/system/saspam-discord.service /etc/saspam/config.toml; do
   [[ -f "$part" && ! -L "$part" ]] || { echo "Live file missing: $part; configure SASPAM first" >&2; exit 1; }
 done
 [[ -d /opt/saspam/venv ]] || { echo 'Live Python environment missing' >&2; exit 1; }
@@ -152,7 +183,13 @@ cp -a /opt/saspam/discord/requirements.txt "$BACKUP/requirements.txt"
 cp -a /etc/systemd/system/saspamd.service "$BACKUP/saspamd.service"
 cp -a /etc/systemd/system/saspam-discord.service "$BACKUP/saspam-discord.service"
 cp -a /etc/saspam/config.toml "$BACKUP/config.toml"
-cp -a /etc/saspam/discord.env "$BACKUP/discord.env"
+if [[ -f /etc/saspam/discord.env && ! -L /etc/saspam/discord.env ]]; then
+  cp -a /etc/saspam/discord.env "$BACKUP/discord.env"
+elif [[ $APPROVAL == mobile && ! -e /etc/saspam/discord.env && ! -L /etc/saspam/discord.env ]]; then
+  touch "$BACKUP/no-discord-env"
+else
+  echo 'Expected a regular discord.env' >&2; exit 1
+fi
 cp -a /opt/saspam/venv "$BACKUP/venv"
 if [[ -f /var/lib/saspam/installed-version ]]; then cp -a /var/lib/saspam/installed-version "$BACKUP/installed-version"; fi
 if systemctl is-active --quiet saspamd.service; then echo 1 > "$TX/was-active-daemon"; else echo 0 > "$TX/was-active-daemon"; fi
@@ -184,7 +221,7 @@ sleep 2
 if [[ $(cat "$TX/was-active-daemon") == 1 ]]; then systemctl is-active --quiet saspamd.service; fi
 if [[ $(cat "$TX/was-active-bot") == 1 ]]; then systemctl is-active --quiet saspam-discord.service; fi
 if (( SKIP_TEST == 0 )); then
-  echo 'The new version needs a Discord approval test; this is not an SSH bypass.'
+  echo 'The new version needs an SSH approval test; this is not an SSH bypass.'
   timeout -k 5 200 /usr/local/bin/saspam test || {
     echo 'New version was not approved. Restoring previous version.' >&2; exit 1;
   }

@@ -1,0 +1,25 @@
+[Unit]
+Description=DisnanaSASPAM iPhone and FIDO local verifier
+
+[Service]
+Type=simple
+User=saspam-verify
+Group=saspam-verify
+EnvironmentFile=/etc/saspam/mobile.env
+ExecStart=/opt/saspam/mobile-venv/bin/python /opt/saspam/mobile/verifier.py --rp ${SASPAM_RP_ID} serve
+UMask=0077
+RuntimeDirectory=saspam-verifier
+RuntimeDirectoryMode=0700
+StateDirectory=saspam-verifier
+StateDirectoryMode=0700
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateNetwork=yes
+ProtectHome=yes
+ProtectSystem=strict
+RestrictAddressFamilies=AF_UNIX
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

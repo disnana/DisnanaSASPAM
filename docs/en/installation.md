@@ -1,8 +1,10 @@
 # Installation and configuration
 
+> **v1.1.0-beta.3** · Test environments only. Stable remains v1.0.0. The v1.0.0 update menu lists this beta. Avoid `--latest` if you want to stay on stable. [GitHub Release](https://github.com/disnana/DisnanaSASPAM/releases/tag/v1.1.0-beta.3)
+
 [日本語](../installation.md) | **English** · [Documentation index](../README.md) · [English README](../../README.en.md)
 
-> **v1.0.0 release.** Not independently security audited and **not recommended for production SSH servers**. Use a disposable Ubuntu VM first. Keep a working SSH session and a tested provider console or serial console before installing the PAM hook. The stable release designation does not certify production safety.
+> **v1.1.0-beta.3 release.** Not independently security audited and **not recommended for production SSH servers**. Use a disposable Ubuntu VM first. Keep a working SSH session and a tested provider console or serial console before installing the PAM hook. This prerelease does not certify production safety.
 
 ## Requirements
 
@@ -13,10 +15,10 @@
 
 ## Install the published release
 
-For a new installation on a test VM, **specify the published v1.0.0 tag**:
+For a new installation on a test VM, **specify the published v1.1.0-beta.3 tag**:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/disnana/DisnanaSASPAM/main/scripts/install.sh | sudo bash -s -- --version v1.0.0
+curl -fsSL https://raw.githubusercontent.com/disnana/DisnanaSASPAM/v1.1.0-beta.3/scripts/install.sh | sudo bash -s -- --version v1.1.0-beta.3
 ```
 
 The script checks the Release archive against its published `SHA256SUMS`, installs the binaries and Python adapter under systemd, and leaves the SSH PAM stack unchanged. **It does not enable the approval gate**. The checksums are not a publisher signature: inspect the source and verify the release independently if your trust policy requires it.
@@ -133,7 +135,7 @@ The selected provider must be enabled. These tests verify delivery from the daem
 
 Read [updates and rollback](updates.md) before upgrading a host whose SSH PAM gate is already active.
 
-## v1.0.0: Authentication method hidden by default
+## v1.1.0-beta.3: Authentication method hidden by default
 
 **Hidden by default.** Discord approval cards omit the authentication-method field, including Unknown. A missing setting means OFF on both new and upgraded installations. The PAM/Discord approval decision is unchanged.
 

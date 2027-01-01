@@ -1,6 +1,7 @@
 //! Administrative CLI: only the sshd PAM stack is modified.
 mod interactive;
 mod settings;
+mod phone;
 mod updates;
 use saspam_protocol::{PamCommand, Reply, PAM_SOCKET, VERSION};
 use std::{
@@ -33,6 +34,9 @@ fn run(args: &[String]) -> Result<(), String> {
         "help" | "--help" | "-h" => { help(); Ok(()) }
         "setup" => setup(),
         "menu" => interactive::main_menu(),
+        "iphone" => phone::menu(),
+        "bark" => settings::bark::menu(),
+        "pair-in-trial" => phone::registry("first"),
         "config" => settings::config_command(&args[1..]),
         "notify" => settings::notify_command(&args[1..]),
         "update" => update_version(&args[1..]),
@@ -54,10 +58,10 @@ fn help() {
     let lang = settings::current_language();
     let common = "\n  sudo saspam doctor / test / status\n  sudo saspam enable --ack-recovery --ack-tested\n  sudo saspam disable\n  sudo saspam security audit|apply|rollback\n  sudo saspam uninstall --yes";
     if lang == "en" {
-        println!("DisnanaSASPAM v{} | SSH post-authentication approval\n  saspam / saspam menu            Interactive dashboard\n  sudo saspam setup               Initial setup / language\n  sudo saspam config              Partial settings menu\n  sudo saspam config show         Display current settings\n  sudo saspam config set language ja|en [--ack-interruption]\n  sudo saspam config set mentions roles|everyone|none\n  sudo saspam config set ntfy on|off|topic [VALUE]\n  sudo saspam config set bark on|off|key\n  sudo saspam config set auth-methods off|experimental\n  sudo saspam notify test ntfy|bark|all\n  sudo saspam update / update --latest / update --list
+        println!("DisnanaSASPAM v{} | SSH post-authentication approval\n  saspam / saspam menu            Interactive dashboard\n  sudo saspam setup               Initial setup / language\n  sudo saspam config              Partial settings menu\n  sudo saspam config show         Display current settings\n  sudo saspam config set language ja|en [--ack-interruption]\n  sudo saspam config set mentions roles|everyone|none\n  sudo saspam config set ntfy on|off|topic [VALUE]\n  sudo saspam config set bark on|off|key\n  sudo saspam config set approval discord|iphone|iphone-2|both|either --ack-recovery [--ack-either] [--enroll] [--ack-interruption]\n  sudo saspam iphone / sudo saspam bark\n  sudo saspam config set auth-methods off|experimental\n  sudo saspam notify test ntfy|bark|all\n  sudo saspam update / update --latest / update --list
   sudo saspam update --version vX.Y.Z[-alpha.N]{}\nConsole, sudo, su are not modified.",env!("CARGO_PKG_VERSION"),common);
     } else {
-        println!("DisnanaSASPAM v{} | SSH認証成功後の追加承認\n  saspam / saspam menu            対話形式の管理メニュー\n  sudo saspam setup               初期設定・言語選択\n  sudo saspam config              一部設定だけを変更\n  sudo saspam config show         現在の設定\n  sudo saspam config set language ja|en [--ack-interruption]\n  sudo saspam config set mentions roles|everyone|none\n  sudo saspam config set ntfy on|off|topic [値]\n  sudo saspam config set bark on|off|key\n  sudo saspam config set auth-methods off|experimental\n  sudo saspam notify test ntfy|bark|all\n  sudo saspam update --version vX.Y.Z[-alpha.N]{}\n物理コンソール・sudo・suは変更しません",env!("CARGO_PKG_VERSION"),common);
+        println!("DisnanaSASPAM v{} | SSH認証成功後の追加承認\n  saspam / saspam menu            対話形式の管理メニュー\n  sudo saspam setup               初期設定・言語選択\n  sudo saspam config              一部設定だけを変更\n  sudo saspam config show         現在の設定\n  sudo saspam config set language ja|en [--ack-interruption]\n  sudo saspam config set mentions roles|everyone|none\n  sudo saspam config set ntfy on|off|topic [値]\n  sudo saspam config set bark on|off|key\n  sudo saspam config set approval discord|iphone|iphone-2|both|either --ack-recovery [--ack-either] [--enroll] [--ack-interruption]\n  sudo saspam iphone / sudo saspam bark\n  sudo saspam config set auth-methods off|experimental\n  sudo saspam notify test ntfy|bark|all\n  sudo saspam update --version vX.Y.Z[-alpha.N]{}\n物理コンソール・sudo・suは変更しません",env!("CARGO_PKG_VERSION"),common);
     }
 }
 fn tr(ja: &'static str, en: &'static str) -> &'static str {
@@ -151,6 +155,9 @@ fn setup() -> Result<(), String> {
     if fs::read_to_string(PAM_FILE).unwrap_or_default().contains("pam_saspam.so") {
         return Err("disable SASPAM before changing its configuration; preserve a recovery session".into());
     }
+    if mobile_required() {
+        return Err("iPhone + YubiKey mode is configured; see docs/iphone-yubikey.md for enrollment and configuration".into());
+    }
     let lang=interactive::initial_language(&settings::current_language())?;
     println!("{}",interactive::t(&lang,"SASPAM初期設定 — Discord承認・通知の設定","SASPAM setup — Discord approval and notifications"));
     let server = ask(interactive::t(&lang,"サーバー名","Server name"), "ubuntu-server")?;
@@ -192,7 +199,7 @@ fn setup() -> Result<(), String> {
     let bark = ask_yes(interactive::t(&lang,"Bark通知を有効にしますか？ (yes/no)","Enable Bark notifications? (yes/no)"))?;
     let bark_key = if bark { rpassword::prompt_password(interactive::t(&lang,"Barkデバイスキー（非表示）: ","Bark device key (hidden): ")).map_err(|e| e.to_string())? } else { String::new() };
     if bark && (bark_key.is_empty() || bark_key.contains(['\n','\r','\"'])) { return Err("invalid Bark device key".into()); }
-    let config = format!("# Owned by root. Do not commit this file.\n[general]\nserver_name = {}\ntimeout_seconds = {}\nlanguage = {}\n\n[discord]\nenabled = true\nguild_id = {}\nchannel_id = {}\nallowed_role_ids = [{}]\n\n[ntfy]\nenabled = {}\nserver = \"https://ntfy.sh\"\ntopic = {}\n\n[bark]\nenabled = {}\nserver = \"https://api.day.app\"\ndevice_key = {}\n", toml_string(&server), timeout, toml_string(&lang), toml_string(&guild), toml_string(&channel), roles_toml, ntfy, toml_string(&ntfy_topic), bark, toml_string(&bark_key));
+    let config = format!("# Owned by root. Do not commit this file.\n[general]\nserver_name = {}\ntimeout_seconds = {}\nlanguage = {}\n\n[discord]\nenabled = true\nguild_id = {}\nchannel_id = {}\nallowed_role_ids = [{}]\n\n[ntfy]\nenabled = {}\nserver = \"https://ntfy.sh\"\ntopic = {}\n\n[bark]\nenabled = {}\nserver = \"https://api.day.app\"\ndevice_key = {}\ninclude_ip = false\ninclude_user = false\ninclude_server = false\n", toml_string(&server), timeout, toml_string(&lang), toml_string(&guild), toml_string(&channel), roles_toml, ntfy, toml_string(&ntfy_topic), bark, toml_string(&bark_key));
     let env_file = format!("DISCORD_TOKEN={}\nDISCORD_GUILD_ID={}\nDISCORD_CHANNEL_ID={}\nDISCORD_APPROVAL_ROLE_IDS={}\nDISCORD_MENTION_MODE={}\nDISCORD_LANGUAGE={}\nSASPAM_AUTH_METHOD_DISPLAY=off\n", token, guild, channel, roles_env, mention_mode, lang);
     let path = Path::new("/etc/saspam/config.toml");
     if path.exists() { fs::copy(path, "/etc/saspam/config.toml.bak").map_err(|e| e.to_string())?; }
@@ -225,7 +232,25 @@ fn sshd_setting(key: &str) -> Result<String, String> {
     let config = sshd_check(&["-T"])?;
     config.lines().find_map(|l| l.strip_prefix(&format!("{key} ")).map(str::to_owned)).ok_or_else(|| format!("sshd did not report {key}"))
 }
-fn configured() -> bool { Path::new("/etc/saspam/config.toml").exists() && Path::new("/etc/saspam/discord.env").exists() }
+fn mobile_required() -> bool {
+    fs::read_to_string("/etc/saspam/config.toml").ok()
+        .and_then(|raw| toml::from_str::<toml::Value>(&raw).ok())
+        .and_then(|config| config.get("mobile")?.get("required")?.as_bool())
+        .unwrap_or(false)
+}
+fn configured() -> bool {
+    Path::new("/etc/saspam/config.toml").exists() &&
+        (mobile_required() || Path::new("/etc/saspam/discord.env").exists())
+}
+fn approval_services() -> &'static [&'static str] {
+    if matches!(settings::current_method(), Ok("both" | "either")) {
+        &["saspam-discord", "saspam-mobile-verifier", "saspam-mobile-gateway"]
+    } else if mobile_required() {
+        &["saspam-mobile-verifier", "saspam-mobile-gateway"]
+    } else {
+        &["saspam-discord"]
+    }
+}
 fn service_active(name: &str) -> bool {
     Command::new("systemctl").args(["is-active", "--quiet", name]).status().map(|s| s.success()).unwrap_or(false)
 }
@@ -238,20 +263,25 @@ fn doctor() -> Result<(), String> {
     if sshd_setting("usepam")?.trim() != "yes" { return Err(tr("UsePAM=yesが必要です。PAM認証ゲートが実行されません","UsePAM=yes is required for the SSH account hook").into()); }
     println!("[OK] {}",tr("UsePAM=yes（Match設定は別途確認してください）","UsePAM=yes (verify host-specific Match blocks separately)"));
     if !configured() { return Err(tr("先に sudo saspam setup を実行してください","Run sudo saspam setup first").into()); }
-    println!("[OK] {}",tr("設定ファイルとDiscord認証情報があります","configuration and Discord environment found"));
+    println!("[OK] {}",tr("承認設定があります","approval configuration found"));
     if !Path::new(PAM_MODULE).exists() { return Err(format!("PAM module missing: {PAM_MODULE}")); }
     println!("[OK] {}",tr("PAMモジュールが配置されています","PAM module installed"));
     probe()?;
     println!("[OK] {}",tr("認証デーモンのIPC正常","daemon IPC working"));
-    if !service_active("saspam-discord") { return Err("Discord Botが停止しています。systemctl status saspam-discord --no-pager -l / journalctl -u saspam-discord -n 80 で確認してください（SSH保護は有効化しないでください）".into()); }
-    println!("[OK] {}",tr("Discord Bot稼働中（承認テストは別途必要）","Discord Bot active (test approval separately)"));
+    for service in approval_services() {
+        if !service_active(service) {
+            return Err(format!("{service} is inactive; check systemctl status {service} and journalctl -u {service}"));
+        }
+        println!("[OK] {service}");
+    }
     Ok(())
 }
 fn status() -> Result<(), String> {
     let lang = settings::current_language();
     let active=fs::read_to_string(PAM_FILE).unwrap_or_default().lines().any(|l|l==MARKER);
     let daemon=service_active("saspamd");
-    let bot=service_active("saspam-discord");
+    let services = approval_services();
+    let adapters_active = services.iter().all(|service| service_active(service));
     let config=configured();
     let module=Path::new(PAM_MODULE).is_file();
     let test=recent_approval_test();
@@ -266,13 +296,13 @@ fn status() -> Result<(), String> {
     println!("────────────────────────────────────────────────");
     println!("{}: {}",tr("SSH追加承認（PAM）","SSH approval (PAM)"),if active{on}else{off});
     println!("{}: {}",tr("認証デーモン","Approval daemon"),if daemon{good}else{stopped});
-    println!("{}: {}",tr("Discord Bot","Discord Bot"),if bot{good}else{stopped});
+    for service in services { println!("{service}: {}", if service_active(service) { good } else { stopped }); }
     println!("{}: {}",tr("PAMモジュール","PAM module"),if module{yes}else{no});
     println!("{}: {}",tr("設定ファイル","Configuration"),if config{yes}else{no});
     println!("{}: {}",tr("直近15分の承認テスト","Recent approval test (15 min)"),if test{yes}else{no});
     println!("{}: {}",tr("言語","Language"),lang);
     println!("{}: {}",tr("認証方式表示","Authentication-method display"),settings::auth_method_mode());
-    if active && (!daemon || !bot) {
+    if active && (!daemon || !adapters_active) {
         println!("\n[!] {}",tr(
             "SSH保護が有効ですがサービスが停止しています。新規SSHログインは拒否されるため、復旧コンソールを確認してください",
             "SSH approval is enabled but a service is stopped. New SSH logins can fail closed; verify console recovery"));
@@ -284,11 +314,19 @@ fn status() -> Result<(), String> {
 }
 fn test_login() -> Result<(), String> {
     root()?;
-    // Do not hang waiting for Discord when the Bot has not started.
     doctor()?;
     let user = env::var("SUDO_USER").unwrap_or_else(|_| "root".into());
-    println!("{}",tr("Discord承認テストを開始します（PAM設定は変更しません）","Testing Discord approval without changing PAM"));
-    println!("{}",tr("Discordの承認メッセージから「承認」または「拒否」を選んでください","Choose Approve or Deny in the Discord message"));
+    if matches!(settings::current_method(), Ok("both" | "either")) {
+        println!("{}", if settings::current_method()? == "both" {
+            tr("DiscordとiPhoneの両方で承認してください","Approve on both Discord and iPhone")
+        } else { tr("DiscordまたはiPhoneで承認してください","Approve on Discord or iPhone") });
+    } else if mobile_required() {
+        println!("{}", tr("iPhoneアプリを更新し、SASPAM-CLI-TESTをYubiKeyで承認してください（PAM設定は変更しません）",
+                          "Refresh the iPhone app and approve SASPAM-CLI-TEST with your security key. PAM is unchanged."));
+    } else {
+        println!("{}",tr("Discord承認テストを開始します（PAM設定は変更しません）","Testing Discord approval without changing PAM"));
+        println!("{}",tr("Discordの承認メッセージから「承認」または「拒否」を選んでください","Choose Approve or Deny in the Discord message"));
+    }
     let mut stream = UnixStream::connect(PAM_SOCKET).map_err(|e| e.to_string())?;
     stream.set_read_timeout(Some(Duration::from_secs(195))).map_err(|e| e.to_string())?;
     let cmd = PamCommand::Authorize {version:VERSION, user, service:"sshd".into(), remote_host:"SASPAM-CLI-TEST".into(), auth_methods: vec![saspam_protocol::AuthMethod::Unknown]};
@@ -397,7 +435,7 @@ fn uninstall(args: &[String]) -> Result<(), String> {
     if !args.iter().any(|x| x=="--yes") { return Err("uninstall requires --yes".into()); }
     disable()?;
     if Path::new(HARDENING_FILE).exists() { security(&["rollback".into()])?; }
-    for service in ["saspam-discord", "saspamd"] {
+    for service in ["saspam-mobile-gateway", "saspam-mobile-verifier", "saspam-discord", "saspamd"] {
         let _ = Command::new("systemctl").args(["disable","--now",service]).status();
     }
     let script = "/usr/local/lib/saspam/uninstall.sh";

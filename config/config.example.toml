@@ -22,3 +22,22 @@ topic = ""
 enabled = false
 server = "https://api.day.app"
 device_key = ""
+# Optional additional Bark recipients, one key per device.
+device_keys = []
+# Optional labels in recipient order (legacy key first, then unique extra keys).
+device_names = []
+# Each field goes to the Bark server and may appear on the lock screen.
+include_ip = false
+include_user = false
+include_server = false
+
+[mobile]
+# Experimental iPhone + WebAuthn approval. Each phone vote uses both factors
+# and requires the separate local verifier and HTTPS adapter.
+required = false
+# Set to 2 for two separately enrolled approver identities.
+approvers = 1
+# Choose the mode with sudo saspam > iPhone management. "both" and
+# "either" need Discord enabled, required=true and approvers=1.
+# "either" permits Discord alone without a phone or security key.
+hybrid = "off"

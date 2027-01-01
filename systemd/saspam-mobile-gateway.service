@@ -1,0 +1,20 @@
+[Unit]
+Description=DisnanaSASPAM loopback iPhone approval gateway
+After=saspamd.service saspam-mobile-verifier.service
+
+[Service]
+Type=simple
+User=saspam-mobile
+Group=saspam-mobile
+ExecStart=/usr/bin/python3 /opt/saspam/mobile/gateway.py
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+RestrictAddressFamilies=AF_UNIX AF_INET
+TasksMax=64
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

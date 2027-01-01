@@ -1,0 +1,63 @@
+name: iPhone IPA
+
+on:
+  push:
+    branches: ['build/iphone-ipa', 'release/1.1.0-beta.3']
+  pull_request:
+    paths:
+      - 'ios/**'
+      - '.github/workflows/iphone-ipa.yml'
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Optional existing release tag. Leave empty for an artifact only.
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.release_tag && format('refs/tags/{0}', inputs.release_tag) || github.sha }}
+          persist-credentials: false
+      - name: Verify notification routing
+        run: |
+          swiftc ios/DisnanaApproval/PresentationReadiness.swift ios/DisnanaApproval/ApprovalLink.swift ios/ApprovalLinkTests.swift -o "$RUNNER_TEMP/check-links"
+          "$RUNNER_TEMP/check-links"
+      - name: Build unsigned iPhone app for personal re-signing
+        run: |
+          bash ios/build-unsigned-ipa.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: iphone-unsigned-ipa
+          path: |
+            dist/DisnanaApproval.ipa
+            dist/DisnanaApproval.ipa.sha256
+          if-no-files-found: error
+
+  attach:
+    if: github.event_name == 'workflow_dispatch' && inputs.release_tag != ''
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: iphone-unsigned-ipa
+          path: dist
+      - name: Attach the IPA and checksum to the selected release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          (cd dist && sha256sum -c DisnanaApproval.ipa.sha256)
+          gh release upload --repo "$GITHUB_REPOSITORY" -- "$RELEASE_TAG" \
+            dist/DisnanaApproval.ipa dist/DisnanaApproval.ipa.sha256
