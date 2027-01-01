@@ -5,6 +5,7 @@ import pty
 import select
 import subprocess
 import time
+import termios
 
 assert os.getuid() == 0
 cfg = Path("/etc/saspam/config.toml")
@@ -31,6 +32,8 @@ def expect(text, reply):
         if select.select([fd], [], [], 1)[0]:
             data += os.read(fd, 8192)
     assert b"ci-bark-key-" not in data
+    if reply.startswith("ci-bark-key-"):
+        assert not termios.tcgetattr(fd)[3] & termios.ECHO
     os.write(fd, (reply + "\r").encode())
 
 

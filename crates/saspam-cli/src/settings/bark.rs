@@ -164,7 +164,7 @@ fn edit(b: &mut Bark, index: usize, value: Option<(String, String)>) -> Result<(
 }
 
 fn read_key(lang: &str) -> Result<String, String> {
-    let key = rpassword::prompt_password(t(
+    let key = crate::interactive::secret_prompt(t(
         lang,
         "Barkデバイスキー（非表示）: ",
         "Bark device key (hidden): ",

@@ -6,6 +6,32 @@ pub fn t<'a>(language: &str, ja: &'a str, en: &'a str) -> &'a str {
     if language == "en" { en } else { ja }
 }
 
+// rpassword prints the prompt before changing the TTY. Pasted input can
+// arrive in that gap. Guard the same controlling terminal before any output.
+pub fn secret_prompt(prompt: &str) -> io::Result<String> {
+    use std::fs::{File, OpenOptions};
+    use std::os::fd::AsRawFd;
+    struct Restore(File, libc::termios);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            unsafe { libc::tcsetattr(self.0.as_raw_fd(), libc::TCSAFLUSH, &self.1); }
+        }
+    }
+    let tty = OpenOptions::new().read(true).write(true).open("/dev/tty")?;
+    let mut original = MaybeUninit::<libc::termios>::uninit();
+    if unsafe { libc::tcgetattr(tty.as_raw_fd(), original.as_mut_ptr()) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let saved = unsafe { original.assume_init() };
+    let mut quiet = saved;
+    quiet.c_lflag &= !(libc::ECHO | libc::ECHONL | libc::ISIG);
+    if unsafe { libc::tcsetattr(tty.as_raw_fd(), libc::TCSAFLUSH, &quiet) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let _guard = Restore(tty, saved);
+    rpassword::prompt_password(prompt)
+}
+
 struct RawTty(libc::termios);
 impl RawTty {
     fn enter() -> io::Result<Self> {

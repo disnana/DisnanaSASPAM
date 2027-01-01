@@ -188,7 +188,7 @@ fn setup() -> Result<(), String> {
         "3" => "none",
         _ => return Err("メンション方式は1, 2, 3から選択してください".into()),
     };
-    let token = rpassword::prompt_password(interactive::t(&lang,"Discord Botトークン（非表示）: ","Discord Bot Token (hidden): ")).map_err(|e| e.to_string())?;
+    let token = interactive::secret_prompt(interactive::t(&lang,"Discord Botトークン（非表示）: ","Discord Bot Token (hidden): ")).map_err(|e| e.to_string())?;
     if token.len() < 30 || !token.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-' || b == b'_') { return Err("invalid Discord Bot token format".into()); }
     let ntfy = ask_yes(interactive::t(&lang,"ntfy通知を有効にしますか？ (yes/no)","Enable ntfy notifications? (yes/no)"))?;
     let mut ntfy_topic = String::new();
@@ -197,7 +197,7 @@ fn setup() -> Result<(), String> {
         if !(24..=64).contains(&ntfy_topic.len()) || !ntfy_topic.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_') { return Err("ntfy topic must be 24-64 letters/digits/_/-".into()); }
     }
     let bark = ask_yes(interactive::t(&lang,"Bark通知を有効にしますか？ (yes/no)","Enable Bark notifications? (yes/no)"))?;
-    let bark_key = if bark { rpassword::prompt_password(interactive::t(&lang,"Barkデバイスキー（非表示）: ","Bark device key (hidden): ")).map_err(|e| e.to_string())? } else { String::new() };
+    let bark_key = if bark { interactive::secret_prompt(interactive::t(&lang,"Barkデバイスキー（非表示）: ","Bark device key (hidden): ")).map_err(|e| e.to_string())? } else { String::new() };
     if bark && (bark_key.is_empty() || bark_key.contains(['\n','\r','\"'])) { return Err("invalid Bark device key".into()); }
     let config = format!("# Owned by root. Do not commit this file.\n[general]\nserver_name = {}\ntimeout_seconds = {}\nlanguage = {}\n\n[discord]\nenabled = true\nguild_id = {}\nchannel_id = {}\nallowed_role_ids = [{}]\n\n[ntfy]\nenabled = {}\nserver = \"https://ntfy.sh\"\ntopic = {}\n\n[bark]\nenabled = {}\nserver = \"https://api.day.app\"\ndevice_key = {}\ninclude_ip = false\ninclude_user = false\ninclude_server = false\n", toml_string(&server), timeout, toml_string(&lang), toml_string(&guild), toml_string(&channel), roles_toml, ntfy, toml_string(&ntfy_topic), bark, toml_string(&bark_key));
     let env_file = format!("DISCORD_TOKEN={}\nDISCORD_GUILD_ID={}\nDISCORD_CHANNEL_ID={}\nDISCORD_APPROVAL_ROLE_IDS={}\nDISCORD_MENTION_MODE={}\nDISCORD_LANGUAGE={}\nSASPAM_AUTH_METHOD_DISPLAY=off\n", token, guild, channel, roles_env, mention_mode, lang);

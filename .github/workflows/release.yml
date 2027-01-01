@@ -4,7 +4,7 @@ on:
   push:
     branches: [main, "release/1.1.0-beta.5"]
     tags: ['v*']
-    paths: [VERSION]
+    paths: [VERSION, "release/beta-5.md"]
   pull_request:
   workflow_dispatch:
 

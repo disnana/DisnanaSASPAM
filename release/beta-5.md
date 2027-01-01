@@ -2,6 +2,7 @@
 
 **検証用プレリリースです。安定版は v1.0.0 です。既存の更新メニューと --latest はこのベータも対象にします。**
 
+- BarkキーとDiscord Botトークンの貼り付け時に端末へ文字が表示される競合を修正しました。
 - iPhone側のYubiKey・WebAuthn・Web画面を廃止しました。PCのSSH認証は変更しません。PCでFIDO2を必須にする場合はSSH側で別途設定してください。
 - SideStore用の未署名 DisnanaApproval.ipa（iOS 17以上、Face ID搭載機）を同梱。元のアプリIDとDアイコンを使用します。承認と拒否の両方にFace IDによる端末署名が必要です。
 - Tailscale IPv4 TCP 443で、QRで固定したサーバー証明書を使ってTLS 1.3で直接通信します。Serve、公開HTTPS証明書、ブラウザは不要です。
