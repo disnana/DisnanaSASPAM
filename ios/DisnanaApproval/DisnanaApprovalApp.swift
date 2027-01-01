@@ -146,6 +146,9 @@ private final class ApprovalModel: ObservableObject {
             guard !enrollments.contains(where: { $0.origin == invitation.origin || $0.id == invitation.pairID }) else {
                 throw MobileError.alreadyRegistered
             }
+            busy = "認証ページに接続中"
+            try await ApprovalAPI.checkPage(invitation.origin)
+            busy = "本人確認とYubiKey認証"
             let key = try KeyStore.makeKey(pairID: invitation.pairID)
             var saved = false
             defer {
@@ -237,6 +240,10 @@ private final class ApprovalModel: ObservableObject {
         defer { busy = nil }
         do {
             guard request.deadline > .now else { throw MobileError.expired }
+            busy = "認証ページに接続中"
+            try await ApprovalAPI.checkPage(enrollment.origin)
+            guard request.deadline > .now else { throw MobileError.expired }
+            busy = "本人確認とYubiKey認証"
             let challenge = request.challenge(for: enrollment)
             let deviceSignature = try await KeyStore.sign(challenge, pairID: enrollment.pairID)
             let ceremony = try await keyCeremony()
@@ -273,6 +280,9 @@ private final class ApprovalModel: ObservableObject {
         notice = nil
         defer { busy = nil }
         do {
+            busy = "認証ページに接続中"
+            try await ApprovalAPI.checkPage(enrollment.origin)
+            busy = "YubiKeyを確認中"
             let fresh = try await ApprovalAPI.post("pending", origin: enrollment.origin, body: [
                 "pair_id": enrollment.pairID, "token": enrollment.token
             ])
@@ -394,6 +404,10 @@ private final class ApprovalModel: ObservableObject {
         guard servers[enrollment.id]?.requests.contains(request) == true, request.deadline > .now else {
             return false
         }
+        busy = "本人確認とYubiKey認証"
+        defer { busy = nil }
+        try? await Task.sleep(for: .seconds(2))
+        guard !Task.isCancelled, request.deadline > .now else { return false }
         servers[enrollment.id]?.requests.removeAll { $0.id == request.id }
         notice = "\(request.serverName) のデモ承認が完了しました。"
         return true
@@ -738,7 +752,7 @@ private struct ApprovalScreen: View {
                         Text("招待を使って最初のサーバーを登録してください。")
                         actionButton("サーバーを追加", icon: "plus", disabled: false) { go(to: .add) }
                     } else if waiting {
-                        ProgressView("承認リクエストを取得中")
+                        loading("承認リクエストを取得中")
                     } else if issues.count < model.enrollments.count {
                         VStack(spacing: Layout.small) {
                             Image(systemName: "tray").font(.largeTitle).foregroundStyle(palette.secondary)
@@ -1315,9 +1329,19 @@ private struct ApprovalScreen: View {
         .disabled(disabled)
     }
 
+    private func loading(_ title: String) -> some View {
+        VStack(alignment: .center, spacing: 10) {
+            ProgressView()
+            Text(title).font(.subheadline).multilineTextAlignment(.center)
+        }
+        .frame(maxWidth: .infinity, alignment: .center)
+        .padding(.vertical, 12)
+        .accessibilityElement(children: .combine)
+    }
+
     @ViewBuilder
     private var activity: some View {
-        if let busy = model.busy { ProgressView(busy) }
+        if let busy = model.busy { loading(busy) }
         if let notice = model.notice {
             Text(notice).font(.footnote).foregroundStyle(palette.secondary)
         }

@@ -7,11 +7,13 @@ import Security
 import UIKit
 
 enum MobileError: LocalizedError {
+    case page(String)
     case invalidInvite, storage(OSStatus), biometrics, missingKey, invalidCredential, noWindow
     case network(Int), unexpectedReply, expired, alreadyRegistered, browserUnavailable, unsupportedKeyManagement
 
     var errorDescription: String? {
         switch self {
+        case .page(let message): message
         case .invalidInvite: "このアプリの承認サーバー向けの招待を貼り付けてください。"
         case .storage(let status): "端末のキーチェーンを操作できませんでした（\(status)）。"
         case .biometrics: "Face IDまたはTouch IDを登録し、利用できる状態にしてください。"
@@ -282,7 +284,7 @@ final class KeyCeremony: NSObject, ASWebAuthenticationPresentationContextProvidi
 
     func perform(origin: String, challenge: Data, registrationID: String? = nil,
                  credentials: [String] = []) async throws -> BrowserCredential {
-        guard var components = URLComponents(string: origin + "/mobile/v1/security-key") else {
+        guard var components = URLComponents(string: origin + AuthenticationPage.path) else {
             throw MobileError.invalidInvite
         }
         let state = try KeyStore.randomToken().base64URL
@@ -355,6 +357,50 @@ enum ApprovalAPI {
     }
 
     private static let session = URLSession(configuration: .ephemeral, delegate: NoRedirects(), delegateQueue: nil)
+    // Only fetch public assets. Never retry a registration, assertion or signed POST.
+    static func checkPage(_ origin: String) async throws {
+        guard let url = URL(string: origin + AuthenticationPage.path), url.scheme == "https",
+              let host = url.host else { throw MobileError.invalidInvite }
+        for attempt in 0...1 {
+            do {
+                async let html: Void = checkAsset(url, script: false)
+                async let js: Void = checkAsset(url.appendingPathExtension("js"), script: true)
+                _ = try await (html, js)
+                try Task.checkCancellation()
+                return
+            } catch let error as URLError {
+                try Task.checkCancellation()
+                if attempt == 0 && AuthenticationPage.retry(error.code) {
+                    try await Task.sleep(for: .milliseconds(550))
+                    continue
+                }
+                throw MobileError.page(AuthenticationPage.guidance(host: host, code: error.code))
+            }
+        }
+    }
+
+    private static func checkAsset(_ url: URL, script: Bool) async throws {
+        let request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 5)
+        let (stream, response) = try await session.bytes(for: request)
+        defer { stream.task.cancel() }
+        guard let reply = response as? HTTPURLResponse, reply.url == url else {
+            throw MobileError.unexpectedReply
+        }
+        let advice = (url.host?.hasSuffix(".ts.net") == true ? "Tailscale Serve" : "HTTPSの転送先")
+            + "と saspam-mobile-gateway を確認してください。"
+        guard reply.statusCode == 200 else {
+            throw MobileError.page("認証ページに接続できません（HTTP \(reply.statusCode)）。" + advice)
+        }
+        var data = Data()
+        for try await byte in stream {
+            guard data.count < 65536 else { throw MobileError.unexpectedReply }
+            data.append(byte)
+        }
+        guard AuthenticationPage.accepts(script: script, mime: reply.mimeType, data: data) else {
+            throw MobileError.page("SSH承認用のページを取得できません。" + advice)
+        }
+    }
+
 
     static func post(_ action: String, origin: String, body: [String: Any]) async throws -> Reply {
         guard let url = URL(string: "\(origin)/mobile/v1/\(action)") else { throw MobileError.invalidInvite }
