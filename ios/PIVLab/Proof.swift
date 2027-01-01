@@ -41,7 +41,13 @@ struct Candidate: Identifiable {
     static func find(_ token: String) throws -> [Candidate] {
         let query = try lookup(token)
         var result: CFTypeRef?
-        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        var status = SecItemCopyMatching(query as CFDictionary, &result)
+        if status == errSecItemNotFound {
+            var external = query
+            external[kSecAttrAccessGroup as String] = kSecAttrAccessGroupToken
+            status = SecItemCopyMatching(external as CFDictionary, &result)
+            if status == errSecMissingEntitlement { return [] }
+        }
         if status == errSecItemNotFound { return [] }
         guard status == errSecSuccess else {
             if status == errSecMissingEntitlement {
@@ -68,7 +74,10 @@ struct Candidate: Identifiable {
             if kind == kSecClassKey { q[kSecAttrKeyClass as String] = kSecAttrKeyClassPrivate }
             return String(SecItemCopyMatching(q as CFDictionary, nil))
         }
-        return "照会結果　証明書 \(check(kSecClassCertificate)) ／ 鍵 \(check(kSecClassKey))。"
+        var external = try? lookup(token)
+        external?[kSecAttrAccessGroup as String] = kSecAttrAccessGroupToken
+        let group = external.map { SecItemCopyMatching($0 as CFDictionary, nil) } ?? errSecParam
+        return "外部トークン \(group) ／ 照会結果　証明書 \(check(kSecClassCertificate)) ／ 鍵 \(check(kSecClassKey))。"
     }
 
     func signTest(token: String) throws -> String {
@@ -112,17 +121,5 @@ struct Candidate: Identifiable {
             throw Problem("異なるデータでも検証が成功しました。")
         }
         return name
-    }
-}
-
-enum PinPolicy {
-    static func check(previous: Data?, digest: Data, left: Int, pin: String) throws {
-        guard let previous, previous == digest else {
-            throw Problem("最初の証明書と一致しません。PINは送っていません。")
-        }
-        guard left >= 2 else { throw Problem("残り試行回数が2回未満です。PINは送っていません。") }
-        guard (6...8).contains(pin.utf8.count), pin.utf8.allSatisfy({ $0 >= 48 && $0 <= 57 }) else {
-            throw Problem("この検証は6〜8桁の数字のPIV PINに対応します。")
-        }
     }
 }

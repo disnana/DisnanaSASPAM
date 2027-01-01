@@ -9,59 +9,13 @@ import SwiftUI
 struct LabView: View {
     @StateObject private var lab = Lab()
     @Environment(\.scenePhase) private var phase
-    @State private var pin = ""
-    @FocusState private var focused: Bool
     @State private var remove = false
     @State private var copied = false
     @State private var initialized = false
 
-    @ViewBuilder private var directControls: some View {
-            if let proof = lab.proof {
-                Section {
-                    LabeledContent("SHA-256 先頭", value: proof.short)
-                    if !lab.verified && proof.remaining >= 2 {
-                        SecureField("PIV PIN（数字6〜8桁）", text: $pin)
-                            .keyboardType(.numberPad).focused($focused)
-                            .privacySensitive().disabled(!lab.busy.isEmpty)
-                    }
-                } header: { Text("読み取った証明書") } footer: {
-                    if !lab.verified {
-                        Text("読取時点で残り\(proof.remaining)回。PIV PINはアプリ内で入力し、証明書が一致したカードにNFCで1回だけ渡します。不明な場合は入力しないでください。")
-                    }
-                }
-            }
-            Section {
-                Button {
-                    focused = false
-                    copied = false
-                    let input = lab.proof == nil ? nil : pin
-                    pin = ""
-                    if lab.verified { lab.check(); return }
-                    Task { await lab.readDirect(pin: input) }
-                } label: {
-                    Label(lab.verified ? "別のテストを開始" : lab.proof == nil ? "NFCで証明書を読む" : "同じカードで署名",
-                          systemImage: lab.proof == nil ? "wave.3.right" : "signature")
-                        .font(.headline).frame(maxWidth: .infinity, minHeight: 40)
-                }
-                .buttonStyle(.borderedProminent)
-                .disabled(!lab.ready || !lab.busy.isEmpty || (!lab.verified && lab.proof != nil &&
-                    ((lab.proof?.remaining ?? 0) < 2 || !(6...8).contains(pin.utf8.count) || !pin.utf8.allSatisfy({ $0 >= 48 && $0 <= 57 }))))
-                .listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
-            } footer: {
-                Text("YubiKey 5 NFC・9a・ECC P-256 用。自分の検証用カードだけを使用してください。iOS登録やカードの書き換えは行いません。")
-            }
-    }
-
     var body: some View {
         NavigationStack {
             List {
-                Picker("検証方式", selection: $lab.direct) {
-                    Text("9a直接").tag(true)
-                    Text("iOS標準").tag(false)
-                }
-                .pickerStyle(.segmented).disabled(!lab.busy.isEmpty)
-                .listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
-                .onChange(of: lab.direct) { _, _ in pin = ""; copied = false; lab.check() }
                 Section {
                     VStack(spacing: 14) {
                         Image(systemName: lab.failed ? "exclamationmark.circle" :
@@ -69,7 +23,7 @@ struct LabView: View {
                             .font(.system(size: 56))
                             .foregroundStyle(lab.failed ? Color.orange : Color.accentColor)
                             .accessibilityHidden(true)
-                        Text(lab.verified ? "署名を確認しました" : lab.direct ? (lab.proof == nil ? "9aを読み取る" : "9aで署名") : lab.saved ? "PIV署名テスト" : "YubiKeyを登録")
+                        Text(lab.verified ? "署名を確認しました" : lab.saved ? "PIV署名テスト" : "YubiKeyを登録")
                             .font(.title2.bold())
                         if lab.busy.isEmpty {
                             Text(lab.message).foregroundStyle(.secondary)
@@ -78,9 +32,6 @@ struct LabView: View {
                     .frame(maxWidth: .infinity).multilineTextAlignment(.center)
                     .padding(.vertical, 10).listRowBackground(Color.clear)
                 }
-                if lab.direct {
-                    directControls
-                } else {
                 Section {
                     if !lab.choices.isEmpty {
                         Picker("証明書のSHA-256先頭", selection: $lab.selected) {
@@ -93,7 +44,7 @@ struct LabView: View {
                         copied = false
                         Task { if lab.saved { await lab.sign() } else { await lab.enroll() } }
                     } label: {
-                        Label(lab.saved ? "テストデータに署名" : "NFCで読み取り、登録",
+                        Label(lab.pending ? (lab.choices.isEmpty ? "証明書を確認" : "証明書を確定") : lab.saved ? "テストデータに署名" : "NFCで読み取り、登録",
                               systemImage: lab.saved ? "signature" : "wave.3.right")
                             .font(.headline).frame(maxWidth: .infinity, minHeight: 40)
                     }
@@ -102,11 +53,10 @@ struct LabView: View {
                     .listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
                 } footer: {
                     Text(lab.saved ?
-                         "USB機器を外し、iOSの案内で再度タッチしてください。PINが不明ならキャンセルしてください。連続で間違えるとカードがロックされます。" :
-                         "PIV鍵と証明書を設定済みのテスト用カードを使用してください。iOSに登録が残ります。カードの書き換えやSSH接続は行いません。")
+                         "PINはiOSの案内でのみ入力してください。PINが不明ならキャンセルしてください。連続で間違えるとカードがロックされます。" :
+                         "iOS標準のスマートカード機能を使います。iOSに登録が残ります。カードの書き換えやSSH接続は行いません。")
                 }
-                }
-                if lab.verified && !lab.direct {
+                if lab.verified {
                     Section("署名時の動作を記録") {
                         ForEach(["iOSのNFC画面で再タッチ", "別アプリへ移動", "再タッチなし・その他"], id: \.self) { item in
                             Button {
@@ -135,7 +85,7 @@ struct LabView: View {
                     }
                 } header: { Text("端末内の診断") }
                   footer: { Text("PIN・鍵・カードID・署名は診断結果に含めません。外部送信はありません。") }
-                if lab.saved && !lab.direct {
+                if lab.saved {
                     Section {
                         Button("このテスト登録を解除", role: .destructive) { remove = true }
                             .disabled(!lab.busy.isEmpty)
@@ -145,13 +95,12 @@ struct LabView: View {
             .navigationTitle("PIV Lab")
             .toolbar {
                 Button("環境を再確認", systemImage: "arrow.clockwise") {
-                    pin = ""
                     lab.check()
                     copied = false
                 }.disabled(!lab.busy.isEmpty)
             }
             .onAppear { if !initialized { initialized = true; lab.check() } }
-            .onChange(of: phase) { _, next in if next != .active { pin = "" }; if next == .background { lab.background() } }
+            .onChange(of: phase) { _, next in if next == .background { lab.background() } }
             .confirmationDialog("このアプリで追加したiOSの登録を解除します。カード内の鍵は残ります。",
                                 isPresented: $remove, titleVisibility: .visible) {
                 Button("登録を解除", role: .destructive) { lab.forget(); copied = false }
