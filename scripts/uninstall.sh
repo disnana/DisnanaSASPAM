@@ -5,6 +5,10 @@ set -Eeuo pipefail
 if grep -q 'pam_saspam.so' /etc/pam.d/sshd; then
   echo 'PAM still references SASPAM; refusing to uninstall the module' >&2; exit 1
 fi
+systemctl disable --now saspam-direct-renew.timer 2>/dev/null || :
+systemctl stop saspam-direct-renew.service 2>/dev/null || :
+rm -f /etc/systemd/system/saspam-direct-renew.{service,timer} /etc/systemd/system/saspam-mobile-gateway.service.d/70-saspam-direct.conf
+rm -f /opt/saspam/mobile/direct_tls.py /etc/saspam/direct-https/renew_tls.py
 systemctl disable --now saspam-mobile-gateway.service saspam-mobile-verifier.service 2>/dev/null || :
 rm -f /etc/systemd/system/saspam-mobile-gateway.service /etc/systemd/system/saspam-mobile-verifier.service
 systemctl disable --now saspam-discord.service saspamd.service 2>/dev/null || :

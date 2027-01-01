@@ -9,6 +9,9 @@ fn run(cmd: &mut Command) -> Result<(), String> {
 fn setup(action: &str, lang: &str) -> Result<(), String> {
     let mut cmd = Command::new("/usr/bin/python3");
     cmd.args(["-I", "-c", include_str!("phone_admin.py"), action, lang]);
+    if action == "direct" {
+        cmd.arg(serde_json::json!({"tls":include_str!("direct_tls.py"),"renew":include_str!("renew_tls.py")}).to_string());
+    }
     if action == "install" {
         if super::mobile_required() || super::service_active("saspam-mobile-verifier") {
             return Err(t(lang, "稼働中のサービスを保護するため、再導入前にDiscordへ切り替えてください。", "Switch to Discord before reinstalling active services.").into());
@@ -76,9 +79,14 @@ pub fn select(lang: &str, first: bool) -> Result<(), String> {
 fn wizard(lang: &str) -> Result<(), String> {
     if super::mobile_required() { return registry("pair"); }
     setup("install",lang)?;
-    if !std::path::Path::new("/etc/saspam/mobile.env").exists() ||
-        ask_yes(t(lang, "Tailscale Serveを確認・設定しますか？", "Check and configure Tailscale Serve?"))? {
-        setup("tailscale",lang)?;
+    if !std::path::Path::new("/etc/systemd/system/saspam-mobile-gateway.service.d/70-saspam-direct.conf").exists() &&
+        (!std::path::Path::new("/etc/saspam/mobile.env").exists() ||
+        ask_yes(t(lang, "Tailscale・HTTPSを設定しますか？", "Configure Tailscale and HTTPS?"))?) {
+        if ask_yes(t(lang, "Serveを使わずにTailscale IPで直接HTTPSを設定しますか？", "Use direct HTTPS on the Tailscale IP instead of Serve?"))? {
+            setup("direct",lang)?;
+        } else {
+            setup("tailscale",lang)?;
+        }
     }
     select(lang,true)
 }
@@ -97,6 +105,8 @@ pub fn menu() -> Result<(),String> {
         ("YubiKeyを失効", "Revoke security key"),
         ("承認テスト", "Test approval"),
         ("Bark通知設定・テスト", "Bark settings and test"),
+        ("Tailscale IPで直接HTTPS・切替", "Toggle direct HTTPS on Tailscale IP"),
+        ("iPhone接続診断", "Check iPhone connectivity"),
         ("戻る", "Back"),
     ].map(|(ja,en)| t(&lang,ja,en).to_owned());
     let mut selected = 0;
@@ -116,6 +126,8 @@ pub fn menu() -> Result<(),String> {
             7 => registry("revoke-key"),
             8 => super::test_login(),
             9 => settings::notify_menu(),
+            10 => setup("direct",&lang),
+            11 => setup("diagnose",&lang),
             _ => return Ok(()),
         };
         if let Err(err) = result { eprintln!("{err}"); }

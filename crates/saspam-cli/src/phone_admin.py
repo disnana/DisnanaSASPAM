@@ -54,8 +54,10 @@ def serve_needed(config, host):
         raise ValueError("Funnel is enabled. Check tailscale serve status.")
     web = config.get("Web", {})
     if key in web:
+        if any(k != key and k.endswith(":443") for k in web) or not config.get("TCP", {}).get("443", {}).get("HTTPS"):
+            raise ValueError("Unexpected 443 listener. No changes made.")
         handlers = web[key].get("Handlers", {})
-        if set(handlers) == {"/"} and handlers["/"].get("Proxy", "").rstrip("/") == TARGET:
+        if set(handlers) == {"/"} and set(handlers["/"]) == {"Proxy"} and handlers["/"]["Proxy"].rstrip("/") == TARGET:
             return False
         raise ValueError("Existing HTTPS route on 443. No changes made.")
     if "443" in config.get("TCP", {}) or any(k.endswith(":443") for k in web):
@@ -90,7 +92,108 @@ def install_tailscale():
     run("apt-get", "install", "-y", "tailscale")
 
 
-def configure():
+DIRECT = Path("/etc/saspam/direct-https")
+UNITS = Path("/etc/systemd/system")
+DROP = UNITS / "saspam-mobile-gateway.service.d/70-saspam-direct.conf"
+TIMER = "saspam-direct-renew.timer"
+RENEW = UNITS / "saspam-direct-renew.service"
+APP = Path("/opt/saspam/mobile/direct_tls.py")
+GATE = "saspam-mobile-gateway.service"
+
+
+def addresses(status):
+    import ipaddress
+    result = []
+    for raw in status["Self"]["TailscaleIPs"]:
+        ip = ipaddress.ip_address(raw)
+        if ip not in ipaddress.ip_network("100.64.0.0/10") and ip not in ipaddress.ip_network("fd7a:115c:a1e0::/48"):
+            raise ValueError("Unexpected Tailscale IP")
+        result.append(str(ip))
+    if not result or not Path("/sys/class/net/tailscale0").exists():
+        raise ValueError("Linux tailscale0 interface required")
+    return result
+
+
+def direct_config(ips):
+    return f"""[Unit]
+After=tailscaled.service
+StartLimitIntervalSec=0
+[Service]
+LoadCredential=server.pem:{DIRECT}/server.pem
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+RestrictAddressFamilies=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+ExecStart=
+ExecStart=/usr/bin/python3 -I {APP} {' '.join(ips)}
+"""
+
+
+def reload_gateway():
+    import time
+    run("systemctl", "daemon-reload")
+    if subprocess.run(["systemctl", "is-active", "--quiet", GATE]).returncode == 0:
+        run("systemctl", "restart", GATE)
+        time.sleep(2)
+        run("systemctl", "is-active", "--quiet", GATE)
+
+
+def direct_setup(host, ips, has_route, files):
+    if not (APP.parent / "gateway.py").is_file():
+        raise ValueError("Install mobile services first")
+    if DROP.exists():
+        raise ValueError("Direct HTTPS already configured")
+    print(host, ips, "TCP 443 · tailscale0")
+    confirm("復旧コンソールを確保してください。公開証明書にホスト名が記録されます。現在のSASPAM用Serve設定があれば停止し、直接HTTPSに切り替えますか？",
+            "Keep a recovery console. Certificate logs expose the DNS name. Replace the SASPAM Serve route if present with direct HTTPS?")
+    DIRECT.mkdir(mode=0o700, exist_ok=True)
+    renew = DIRECT / "renew_tls.py"
+    renew.write_text(files["renew"])
+    run("/usr/bin/python3", "-I", str(renew), host, "initial")
+    APP.write_text(files["tls"])
+    APP.chmod(0o644)
+    DROP.parent.mkdir(mode=0o755, exist_ok=True)
+    active = subprocess.run(["systemctl", "is-active", "--quiet", GATE]).returncode == 0
+    stopped = False
+    try:
+        RENEW.write_text(f"[Service]\nType=oneshot\nExecStart=/usr/bin/python3 -I {renew} {host}\n")
+        (UNITS / TIMER).write_text("[Timer]\nOnCalendar=daily\nPersistent=true\nRandomizedDelaySec=30min\n[Install]\nWantedBy=timers.target\n")
+        DROP.write_text(direct_config(ips))
+        run("systemctl", "daemon-reload")
+        run("systemctl", "enable", "--now", TIMER)
+        if active:
+            reload_gateway()
+        else:
+            import time
+            try:
+                run("systemctl", "start", GATE)
+                time.sleep(2)
+                run("systemctl", "is-active", "--quiet", GATE)
+            finally:
+                run("systemctl", "stop", GATE)
+        if has_route:
+            # Certificate issuance may take time. Re-check ownership before removing the handler.
+            if serve_needed(json.loads(run("tailscale", "serve", "status", "--json", capture=True)) or {}, host):
+                raise ValueError("Serve configuration changed")
+            run("tailscale", "serve", "--https=443", "off")
+            stopped = True
+            if not serve_needed(json.loads(run("tailscale", "serve", "status", "--json", capture=True)) or {}, host):
+                raise ValueError("Serve route is still active")
+        if not ENV.exists():
+            ENV.write_text("SASPAM_RP_ID=" + host + "\n")
+    except BaseException:
+        DROP.unlink(missing_ok=True)
+        subprocess.run(["systemctl", "disable", "--now", TIMER])
+        if stopped:
+            subprocess.run(["tailscale", "serve", "--bg", TARGET])
+        run("systemctl", "daemon-reload")
+        if active:
+            run("systemctl", "restart", GATE)
+        raise
+    print("HTTPS", host, "443", tr("iPhone承認モード中のみ有効", "Active in mobile approval modes only"))
+
+
+def configure(direct=None):
     old = current()
     if not shutil.which("tailscale"):
         install_tailscale()
@@ -110,6 +213,10 @@ def configure():
         raise ValueError(f"Existing RP ID {old} differs from {host}. Preserving existing registrations.")
     def config():
         return json.loads(run("tailscale", "serve", "status", "--json", capture=True)) or {}
+    if direct is not None:
+        return direct_setup(host, addresses(status), not serve_needed(config(), host), direct)
+    if DROP.exists():
+        raise ValueError("Direct HTTPS enabled. Use menu 11 to disable it first.")
     print(f"https://{host} → {TARGET}")
     if serve_needed(config(), host):
         confirm("このサーバーの承認画面をtailnet内に公開しますか？", "Serve this approval site inside the tailnet?")
@@ -133,6 +240,28 @@ def install(files):
     run(PYTHON, "-I", "-c", "import fido2, qrcode")
 
 
+def diagnostics():
+    host = current()
+    if not host:
+        raise ValueError("Configure HTTPS first")
+    print("https://" + host + "/mobile/v1/security-key")
+    for unit in ("saspam-mobile-verifier", GATE):
+        print(unit, flush=True)
+        subprocess.run(["systemctl", "is-active", unit])
+    if DROP.exists():
+        print("Direct HTTPS · tailscale0 · TCP 443", flush=True)
+        subprocess.run(["ss", "-ltnp", "sport = :443"])
+        subprocess.run(["openssl", "x509", "-noout", "-enddate", "-in", str(DIRECT / "server.pem")])
+    else:
+        for path in ("security-key", "security-key.js"):
+            subprocess.run(["curl", "--noproxy", "*", "--max-time", "4", "-sS", "-o", "/dev/null",
+                            "-w", path + " HTTP %{http_code}\\n", TARGET + "/mobile/v1/" + path])
+        if host.endswith(".ts.net") and shutil.which("tailscale"):
+            subprocess.run(["tailscale", "serve", "status"])
+    print(tr("iPhoneで上記URLを開き「承認アプリから開いてください」と表示されれば到達しています。",
+             "Open the URL on iPhone to verify reachability. No invitation is required."))
+
+
 def main():
     global english
     action, lang = sys.argv[1:3]
@@ -144,6 +273,16 @@ def main():
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         if action == "install":
             install(json.loads(sys.argv[3]))
+        elif action == "diagnose":
+            diagnostics()
+        elif action == "direct":
+            if DROP.exists():
+                confirm("直接HTTPSを止め、127.0.0.1:8786に戻しますか？ 必要なら次にメニュー3でServeを設定してください。", "Return to loopback? Then use menu 3 for Serve.")
+                DROP.unlink()
+                run("systemctl", "disable", "--now", TIMER)
+                reload_gateway()
+            else:
+                configure(json.loads(sys.argv[3]))
         elif action == "tailscale":
             configure()
 
