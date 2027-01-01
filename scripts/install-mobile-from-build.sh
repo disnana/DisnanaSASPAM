@@ -17,4 +17,4 @@ python3 -m venv /opt/saspam/mobile-venv
 /opt/saspam/mobile-venv/bin/python -m pip install --disable-pip-version-check --no-input   -r /opt/saspam/mobile/requirements.txt
 install -m 0644 "$ROOT"/systemd/saspam-mobile-{gateway,verifier}.service /etc/systemd/system/
 systemctl daemon-reload
-echo 'Mobile components installed. Configure the RP ID, TLS, and registration using docs/iphone-yubikey.md.'
+echo 'Mobile components installed.''

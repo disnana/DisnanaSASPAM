@@ -39,7 +39,7 @@ jobs:
           test -x /usr/local/bin/saspam
           test -f /usr/local/lib/security/pam_saspam.so
       - name: Verify iPhone switch timeout restores existing settings and service state
-        if: matrix.runner == 'ubuntu-24.04'
+        if: matrix.runner != 'ubuntu-24.04-arm'
         env:
           TEST_RUNNER_KIND: ${{ runner.environment }}
         run: bash tests/integration/mobile_switch.sh

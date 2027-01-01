@@ -20,7 +20,7 @@ from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec
 from fido2.cose import ES256
-from fido2.server import Fido2Server, reject_cross_origin
+from fido2 import server as fido_server
 from fido2.webauthn import (
     AttestedCredentialData,
     AuthenticationResponse,
@@ -67,7 +67,9 @@ def device_verify(public_key, signature, payload):
 def require_device_bound(authenticator_data, client_data):
     if authenticator_data.flags & (AuthenticatorData.FLAG.BE | AuthenticatorData.FLAG.BS):
         raise ValueError("backup-eligible credentials are not allowed")
-    if client_data.cross_origin is not False or client_data.top_origin is not None:
+    # Python 3.10's fido2 2.2 does not expose top_origin. Enforce the same
+    # policy against the signed client data for both supported releases.
+    if client_data.cross_origin is not False or "topOrigin" in json.loads(bytes(client_data)):
         raise ValueError("cross-origin ceremony is not allowed")
 
 
@@ -80,11 +82,14 @@ class Registry:
         self.origin = "https://" + rp
         self.rp = rp
         self.path = path
-        self.fido = Fido2Server(
+        options = {}
+        if hasattr(fido_server, "reject_cross_origin"):
+            options = {"verify_top_origin": fido_server.reject_cross_origin,
+                       "allowed_algorithms": [ES256.ALGORITHM]}
+        self.fido = fido_server.Fido2Server(
             PublicKeyCredentialRpEntity(name="DisnanaSASPAM", id=rp),
             verify_origin=lambda origin: origin == self.origin,
-            verify_top_origin=reject_cross_origin,
-            allowed_algorithms=[ES256.ALGORITHM],
+            **options,
         )
         with self.connect() as db:
             db.execute("""CREATE TABLE IF NOT EXISTS pairs (

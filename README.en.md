@@ -1,5 +1,7 @@
 # DisnanaSASPAM
 
+**iPhone + YubiKey**　After updating, open `sudo saspam` → 10. iPhone management → 1. Initial setup and pairing. Choose Discord, iPhone, both or either. Either permits login with Discord alone.
+
 > **v1.1.0-beta.2** · Test environments only. Stable remains v1.0.0. The v1.0.0 update menu lists this beta. Avoid `--latest` if you want to stay on stable. [GitHub Release](https://github.com/disnana/DisnanaSASPAM/releases/tag/v1.1.0-beta.2)
 
 [**日本語**](README.md) | **English**

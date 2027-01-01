@@ -1,5 +1,7 @@
 # DisnanaSASPAM
 
+**iPhone＋YubiKey**　更新後は `sudo saspam` →「10. iPhone連携管理」→「1. 初期セットアップ・端末登録」。[QR登録とハイブリッド承認](docs/iphone-yubikey.md)
+
 > **v1.1.0-beta.2** は検証用です。安定版は v1.0.0 です。v1.0.0 の更新メニューと `--latest` もこのベータを選択できます。安定版を維持する場合は `--latest` を使用しないでください。[GitHub Release](https://github.com/disnana/DisnanaSASPAM/releases/tag/v1.1.0-beta.2)
 
 **日本語** | [English](README.en.md)

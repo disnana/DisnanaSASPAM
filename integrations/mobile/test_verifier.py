@@ -65,6 +65,31 @@ class MobileVerification(unittest.TestCase):
             self.registry.activate(pair, fingerprint)
         return pair, b64(token), device, security_key, credential_id, fingerprint
 
+    def test_menu_activation_requires_fingerprint_confirmation(self):
+        import contextlib
+        import io
+        import runpy
+        import sys
+        script = Path(__file__).resolve().parents[2] / "crates/saspam-cli/src/phone_pair.py"
+        pair = runpy.run_path(str(script))["pair"]
+        for answer, expected in (("no", "revoked"), ("yes", "active")):
+            invite = self.registry.invite("alice", ["ubuntu"])
+            with patch.object(self.registry, "invite", return_value=invite):
+                row = self.enroll(activate=False)
+                out = io.StringIO()
+                with patch.object(sys, "argv", ["", "first", "ja"]), contextlib.redirect_stdout(out), \
+                        patch("builtins.input", side_effect=["alice", "", "1", "", answer]):
+                    if answer == "no":
+                        with self.assertRaises(ValueError):
+                            pair(self.registry, "ubuntu", True)
+                    else:
+                        pair(self.registry, "ubuntu", True)
+                self.assertIn(row[-1], out.getvalue())
+                self.assertIn("█", out.getvalue())
+                self.assertNotIn(invite["ticket"], out.getvalue())
+                record = next(r for r in self.registry.pairs() if r["id"] == invite["pair_id"])
+                self.assertEqual(record["state"], expected)
+
     def proof(self, pair, *, signer=None, fido_key=None, count=1, flags=UV, origin=ORIGIN, cross_origin=False):
         pair_id, token, device, security_key, credential_id, _ = pair
         r = self.request
