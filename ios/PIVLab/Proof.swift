@@ -114,3 +114,15 @@ struct Candidate: Identifiable {
         return name
     }
 }
+
+enum PinPolicy {
+    static func check(previous: Data?, digest: Data, left: Int, pin: String) throws {
+        guard let previous, previous == digest else {
+            throw Problem("最初の証明書と一致しません。PINは送っていません。")
+        }
+        guard left >= 2 else { throw Problem("残り試行回数が2回未満です。PINは送っていません。") }
+        guard (6...8).contains(pin.utf8.count), pin.utf8.allSatisfy({ $0 >= 48 && $0 <= 57 }) else {
+            throw Problem("この検証は6〜8桁の数字のPIV PINに対応します。")
+        }
+    }
+}

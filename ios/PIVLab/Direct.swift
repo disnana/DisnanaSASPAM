@@ -51,13 +51,7 @@ struct DirectProof {
         catch { throw Problem("9aは読めましたがPINの残り回数が不明です。PINは送っていません。") }
         let result = DirectProof(fingerprint: digest, remaining: left)
         guard let pin else { return result }
-        guard let previous, previous.fingerprint == digest else {
-            throw Problem("最初の証明書と一致しません。PINは送っていません。")
-        }
-        guard left >= 2 else { throw Problem("残り試行回数が2回未満です。PINは送っていません。") }
-        guard (6...8).contains(pin.utf8.count), pin.utf8.allSatisfy({ $0 >= 48 && $0 <= 57 }) else {
-            throw Problem("この検証は6〜8桁の数字のPIV PINに対応します。")
-        }
+        try PinPolicy.check(previous: previous?.fingerprint, digest: digest, left: left, pin: pin)
         var challenge = Data("Disnana PIV Lab / NFC / local only / v1\u{0}".utf8)
         var nonce = [UInt8](repeating: 0, count: 32)
         guard SecRandomCopyBytes(kSecRandomDefault, 32, &nonce) == errSecSuccess else { throw Problem("乱数生成に失敗") }

@@ -3,6 +3,20 @@ import Security
 
 @main struct ProofTest {
     static func main() throws {
+        let digest = Data(repeating: 1, count: 32)
+        for (previous, left, input): (Data?, Int, String) in [
+            (nil, 3, "123456"), (Data(), 3, "123456"), (digest, 1, "123456"),
+            (digest, 0, "123456"), (digest, 2, "12345"), (digest, 2, "123456789"),
+            (digest, 3, "12345a"), (digest, 2, "１２")
+        ] {
+            do {
+                try PinPolicy.check(previous: previous, digest: digest, left: left, pin: input)
+                fatalError("Invalid PIN preconditions accepted")
+            } catch is Problem {}
+        }
+        try PinPolicy.check(previous: digest, digest: digest, left: 2, pin: "012345")
+        try PinPolicy.check(previous: digest, digest: digest, left: 3, pin: "01234567")
+        print("Direct PIN preconditions OK")
         let q = try Candidate.lookup("test-token")
         precondition(q[kSecAttrAccessGroup as String] == nil)
         precondition(q[kSecAttrTokenID as String] as? String == "test-token")

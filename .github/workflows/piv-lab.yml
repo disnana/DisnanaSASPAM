@@ -20,7 +20,14 @@ jobs:
           cd "$sdk/System/Library/Frameworks/CryptoTokenKit.framework/Headers"
           grep -in -C4 -E 'registerSmartCard|createNFCSlot|[Ee]ntitlement|isNFCSupported' TKSmartCard*.h
       - name: Build diagnostic IPAs
-        run: bash ios/PIVLab/build.sh
+        run: |
+          set -o pipefail
+          bash ios/PIVLab/build.sh 2>&1 | tee "$RUNNER_TEMP/build.log" || {
+            grep -E 'error:|failed|FAILED|not found|No such file' "$RUNNER_TEMP/build.log" | head -15 | while IFS= read -r line; do
+              echo "::error::${line//%/%25}"
+            done
+            exit 1
+          }
       - uses: actions/upload-artifact@v4
         with:
           name: PIVLab
