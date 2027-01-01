@@ -55,7 +55,12 @@ jobs:
           xcrun simctl boot "$id"
           xcodebuild -project ios/DisnanaApproval.xcodeproj -target DisnanaApproval -configuration Release -sdk iphonesimulator ARCHS=arm64 CODE_SIGNING_ALLOWED=NO SYMROOT="$RUNNER_TEMP/test" build
           app="$RUNNER_TEMP/test/Release-iphonesimulator/DisnanaApproval.app"
-          codesign -s - --force "$app"
+          # Unsigned device packages get application-identifier at installation.
+          # The simulator has no provisioning service, so supply its test app ID.
+          ent="$RUNNER_TEMP/simulator.plist"
+          plutil -create xml1 "$ent"
+          plutil -insert application-identifier -string SIMULATOR0.com.example.DisnanaApproval "$ent"
+          codesign -s - --force --entitlements "$ent" "$app"
           xcrun simctl bootstatus "$id" -b
           xcrun simctl install "$id" "$app"
           xcrun simctl launch "$id" com.example.DisnanaApproval
