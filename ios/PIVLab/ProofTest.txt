@@ -1,0 +1,18 @@
+import Foundation
+import Security
+
+@main struct ProofTest {
+    static func main() throws {
+        for (kind,size) in [(kSecAttrKeyTypeECSECPrimeRandom,256),(kSecAttrKeyTypeRSA,2048)] {
+            let attrs = [kSecAttrKeyType as String:kind as String, kSecAttrKeySizeInBits as String:size] as [String:Any]
+            let key = SecKeyCreateRandomKey(attrs as CFDictionary,nil)!
+            let pub = SecKeyCopyPublicKey(key)!
+            print(try Candidate.prove(key:key,publicKey:pub))
+            let other = SecKeyCreateRandomKey(attrs as CFDictionary,nil)!
+            do {
+                _ = try Candidate.prove(key:key,publicKey:SecKeyCopyPublicKey(other)!)
+                fatalError("wrong key accepted")
+            } catch is Problem {}
+        }
+    }
+}

@@ -15,6 +15,8 @@
 <key>LSRequiresIPhoneOS</key><true/>
 <key>UILaunchScreen</key><dict/>
 <key>UIApplicationSceneManifest</key><dict><key>UIApplicationSupportsMultipleScenes</key><false/></dict>
+<key>com.apple.developer.nfc.readersession.iso7816.select-identifiers</key>
+<array><string>A000000308</string><string>A000000308000010000100</string></array>
 <key>NFCReaderUsageDescription</key><string>YubiKeyのPIV証明書を登録し、テスト用の署名を検証します。</string>
 <key>NSFaceIDUsageDescription</key><string>スマートカードの利用時に本人確認を行います。</string>
 </dict></plist>

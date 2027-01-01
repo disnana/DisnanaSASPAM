@@ -5,6 +5,9 @@ out=$PWD/dist
 mkdir -p "$out"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
+cp ios/PIVLab/ProofTest.txt "$work/ProofTest.swift"
+xcrun --sdk macosx swiftc -parse-as-library ios/PIVLab/Proof.swift "$work/ProofTest.swift" -o "$work/proof-test"
+"$work/proof-test"
 app=$work/Payload/PIVLab.app
 mkdir -p "$app"
 cp ios/PIVLab/Info.plist "$app"
