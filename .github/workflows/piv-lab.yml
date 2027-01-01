@@ -1,0 +1,28 @@
+name: PIV Lab
+on:
+  push:
+    branches: [build/piv-lab]
+    paths: ['ios/PIVLab/**', '.github/workflows/piv-lab.yml']
+permissions:
+  contents: read
+jobs:
+  ipa:
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check SDK
+        run: |
+          xcodebuild -version
+          sdk=$(xcrun --sdk iphoneos --show-sdk-path)
+          cd "$sdk/System/Library/Frameworks/CryptoTokenKit.framework/Headers"
+          grep -in -C4 -E 'registerSmartCard|createNFCSlot|[Ee]ntitlement|isNFCSupported' TKSmartCard*.h
+      - name: Build diagnostic IPAs
+        run: bash ios/PIVLab/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PIVLab
+          path: dist/PIVLab*
+          if-no-files-found: error

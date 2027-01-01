@@ -1,0 +1,18 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+out=$PWD/dist
+mkdir -p "$out"
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+app=$work/Payload/PIVLab.app
+mkdir -p "$app"
+cp ios/PIVLab/Info.plist "$app"
+plutil -lint "$app/Info.plist"
+xcrun -sdk iphoneos swiftc -swift-version 5 -parse-as-library -target arm64-apple-ios26.0 -O -sdk "$(xcrun -sdk iphoneos --show-sdk-path)" ios/PIVLab/*.swift -o "$app/PIVLab"
+xcrun lipo "$app/PIVLab" -verify_arch arm64
+cd "$work"
+ditto -ck --keepParent Payload "$out/PIVLab.ipa"
+cd "$out"
+unzip -tq PIVLab.ipa
+shasum -a 256 PIVLab*.ipa > PIVLab.sha256
