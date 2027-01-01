@@ -17,7 +17,7 @@ enum MobileError: LocalizedError {
         case .biometrics: "Face IDまたはTouch IDを登録し、利用できる状態にしてください。"
         case .missingKey: "端末鍵を利用できません。管理者に連絡してください。"
         case .invalidCredential: "登録した外付けセキュリティキーを使用してください。"
-        case .noWindow: "アプリを開いた状態でやり直してください。"
+        case .noWindow: "YubiKey認証画面を表示できませんでした。SSH承認の画面に戻り、もう一度お試しください。"
         case .network(403): "サーバーが要求を拒否しました。登録状態、権限、承認期限を確認してください。"
         case .network(let status): "承認サーバーに接続できませんでした（HTTP \(status)）。"
         case .unexpectedReply: "承認サーバーの応答を確認できませんでした。"
@@ -329,13 +329,6 @@ final class KeyCeremony: NSObject, ASWebAuthenticationPresentationContextProvidi
     }
 
     func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor { window }
-
-    static func create() throws -> KeyCeremony {
-        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-        guard let window = scenes.first(where: { $0.activationState == .foregroundActive })?.windows
-            .first(where: \.isKeyWindow) else { throw MobileError.noWindow }
-        return KeyCeremony(window: window)
-    }
 }
 
 private final class NoRedirects: NSObject, URLSessionTaskDelegate {

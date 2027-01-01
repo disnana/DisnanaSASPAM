@@ -1,7 +1,25 @@
 import Foundation
 
 @main struct LinkTests {
-    static func main() {
+    @MainActor static func main() async throws {
+        let anchor = NSObject()
+        var attempts = 0
+        let ready = try await PresentationReadiness.wait {
+            attempts += 1
+            return attempts == 3 ? anchor : nil
+        }
+        precondition(ready === anchor && attempts == 3)
+        let missing: NSObject? = try await PresentationReadiness.wait(timeout: .milliseconds(1)) { nil }
+        precondition(missing == nil)
+        let cancelled = Task { @MainActor in
+            let _: NSObject? = try await PresentationReadiness.wait { nil }
+        }
+        cancelled.cancel()
+        do {
+            try await cancelled.value
+            preconditionFailure("Cancelled presentation resumed")
+        } catch is CancellationError {}
+
         let first = UUID().uuidString.lowercased()
         let second = UUID().uuidString.lowercased()
         let prefix = "disnana-saspam://request/"

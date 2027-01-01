@@ -87,7 +87,7 @@ jobs:
           persist-credentials: false
       - name: Verify links and build unsigned IPA
         run: |
-          swiftc ios/DisnanaApproval/ApprovalLink.swift ios/ApprovalLinkTests.swift -o "$RUNNER_TEMP/check-links"
+          swiftc ios/DisnanaApproval/PresentationReadiness.swift ios/DisnanaApproval/ApprovalLink.swift ios/ApprovalLinkTests.swift -o "$RUNNER_TEMP/check-links"
           "$RUNNER_TEMP/check-links"
           bash ios/build-unsigned-ipa.sh
       - uses: actions/upload-artifact@v4

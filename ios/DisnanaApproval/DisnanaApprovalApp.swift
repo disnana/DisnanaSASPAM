@@ -87,7 +87,37 @@ private final class InboxNotifications: NSObject, ObservableObject, UNUserNotifi
 }
 
 @MainActor
+private struct ApprovalWindowReader: UIViewRepresentable {
+    let model: ApprovalModel
+
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView(frame: .zero)
+        view.isUserInteractionEnabled = false
+        view.isAccessibilityElement = false
+        model.presentationView = view
+        return view
+    }
+
+    func updateUIView(_ view: UIView, context: Context) {
+        model.presentationView = view
+    }
+}
+
+@MainActor
 private final class ApprovalModel: ObservableObject {
+    weak var presentationView: UIView?
+
+    private func keyCeremony() async throws -> KeyCeremony {
+        guard let window = try await PresentationReadiness.wait(resolve: { [weak self] () -> UIWindow? in
+            guard let window = self?.presentationView?.window, !window.isHidden,
+                  window.alpha > 0, window.rootViewController != nil,
+                  UIApplication.shared.applicationState == .active else { return nil }
+            if let scene = window.windowScene, scene.activationState != .foregroundActive { return nil }
+            return window
+        }) else { throw MobileError.noWindow }
+        return KeyCeremony(window: window)
+    }
+
     @Published var enrollments: [Enrollment] = []
     @Published var servers: [String: ServerSnapshot] = [:]
     @Published var busy: String?
@@ -127,7 +157,7 @@ private final class ApprovalModel: ObservableObject {
             let challenge = digest("saspam-enroll-v1", invitation.origin, invitation.pairID,
                                    invitation.ticket, device, tokenHash)
             let signature = try await KeyStore.sign(challenge, pairID: invitation.pairID)
-            let ceremony = try KeyCeremony.create()
+            let ceremony = try await keyCeremony()
             let credential = try await ceremony.perform(origin: invitation.origin, challenge: challenge,
                                                         registrationID: invitation.pairID)
             guard let attestation = credential.response["attestationObject"],
@@ -209,7 +239,8 @@ private final class ApprovalModel: ObservableObject {
             guard request.deadline > .now else { throw MobileError.expired }
             let challenge = request.challenge(for: enrollment)
             let deviceSignature = try await KeyStore.sign(challenge, pairID: enrollment.pairID)
-            let ceremony = try KeyCeremony.create()
+            let ceremony = try await keyCeremony()
+            guard request.deadline > .now else { throw MobileError.expired }
             let keys = servers[enrollment.id]?.keys?.map(\.id) ?? [enrollment.credentialID]
             guard !keys.isEmpty else { throw MobileError.invalidCredential }
             let credential = try await ceremony.perform(origin: enrollment.origin, challenge: challenge,
@@ -255,7 +286,7 @@ private final class ApprovalModel: ObservableObject {
             let label = label.trimmingCharacters(in: .whitespacesAndNewlines)
             let candidate = digest("saspam-key-register-v1", enrollment.origin, enrollment.pairID,
                                    String(version), String(deadline), label, target)
-            let ceremony = try KeyCeremony.create()
+            let ceremony = try await keyCeremony()
             let registration = try await ceremony.perform(origin: enrollment.origin, challenge: candidate,
                                                            registrationID: enrollment.pairID, credentials: keyIDs)
             guard let encoded = registration.response["attestationObject"],
@@ -265,7 +296,9 @@ private final class ApprovalModel: ObservableObject {
             busy = "登録済みキーで変更を承認"
             let deviceSignature = try await KeyStore.sign(payload, pairID: enrollment.id,
                                                          reason: "FIDOキーの追加・交換を承認")
-            let previous = try await ceremony.perform(origin: enrollment.origin, challenge: payload,
+            let confirmation = try await keyCeremony()
+            guard Date().timeIntervalSince1970 < Double(deadline) else { throw MobileError.expired }
+            let previous = try await confirmation.perform(origin: enrollment.origin, challenge: payload,
                                                       credentials: keyIDs)
             _ = try await ApprovalAPI.post("keys/change", origin: enrollment.origin, body: [
                 "pair_id": enrollment.pairID, "token": enrollment.token,
@@ -554,6 +587,7 @@ private struct ApprovalScreen: View {
             }
         }
         #if os(iOS)
+        .background(ApprovalWindowReader(model: model).allowsHitTesting(false))
         .task(id: scenePhase) {
             guard scenePhase == .active else { return }
             now = Date()
