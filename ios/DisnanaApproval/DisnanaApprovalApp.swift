@@ -24,6 +24,7 @@ private struct Event: Identifiable, Codable {
     @Published var failures = [String:String]()
     @Published var history = [Event]()
     @Published var error: String?
+    @Published var receipt: Event?
     @Published var busy = false
     @Published var syncing = false
     @Published var last: Date?
@@ -109,7 +110,13 @@ private struct Event: Identifiable, Codable {
         defer { busy = false }
         do {
             let status = try await item.pair.decide(item.request,allow:allow)
-            record(Event(id:UUID(),date:Date(),host:item.request.user+"@"+item.request.serverName,result:status))
+            let event = Event(id:UUID(),date:Date(),host:item.request.user+"@"+item.request.serverName,result:status)
+            record(event)
+            receipt = event
+            Task {
+                try? await Task.sleep(for:.seconds(4))
+                if receipt?.id == event.id { receipt = nil }
+            }
             items.removeAll { $0.id == item.id }
             path = []
         } catch { self.error = error.localizedDescription }
@@ -177,6 +184,13 @@ private struct Home: View {
                 }.navigationTitle("設定")
             }.tabItem { Label("設定",systemImage:"gearshape") }.tag(3)
         }
+        .safeAreaInset(edge:.top) {
+            if let event = box.receipt {
+                Label(event.host + " · " + event.result, systemImage:"checkmark.circle.fill")
+                    .font(.subheadline.weight(.medium)).padding().background(.regularMaterial,in:Capsule())
+                    .accessibilityAddTraits(.updatesFrequently)
+            }
+        }
         .disabled(box.busy)
         .sheet(isPresented:$box.pairing,onDismiss:{ Task { await box.refresh() } }) { Pairing(box:box) }
         .onOpenURL { box.open($0) }
@@ -191,7 +205,7 @@ private struct Home: View {
         .alert("SSH承認",isPresented:Binding(get:{box.error != nil},set:{ if !$0 {box.error=nil} })) {
             Button("閉じる") { box.error = nil }
         } message: { Text(box.error ?? "") }
-        .overlay { if phase != .active { Rectangle().fill(.regularMaterial).ignoresSafeArea().overlay(Image(systemName:"lock.fill").font(.largeTitle)) } }
+        .modifier(PrivacyCover())
     }
 
     private var inbox: some View {
@@ -374,6 +388,18 @@ private struct Pairing: View {
                     .toolbar { Button("キャンセル") { scanning = false } }
                 }
             }
-        }.interactiveDismissDisabled(box.busy)
+        }.interactiveDismissDisabled(box.busy).modifier(PrivacyCover())
+    }
+}
+
+private struct PrivacyCover: ViewModifier {
+    @Environment(\.scenePhase) private var phase
+    func body(content: Content) -> some View {
+        content.overlay {
+            if phase != .active {
+                Color(uiColor:.systemBackground).ignoresSafeArea()
+                    .overlay(Image(systemName:"lock.fill").font(.largeTitle))
+            }
+        }
     }
 }

@@ -324,6 +324,10 @@ extension Enrollment {
         let action = allow ? "approve" : "deny"
         let payload = digest("saspam-decision-v2",server.pin,id,action,r.id,r.serverName,r.user,r.remoteHost,String(r.expiresUnix))
         let sig = try await KeyStore.sign(payload,pairID:id,reason:"\(r.user)@\(r.serverName) へのSSH接続を" + (allow ? "承認" : "拒否"))
+        // The system biometric sheet may still be dismissing.
+        for _ in 0..<15 where UIApplication.shared.applicationState == .inactive {
+            try await Task.sleep(for:.milliseconds(100))
+        }
         guard r.deadline > Date(), UIApplication.shared.applicationState == .active else {
             throw Issue("有効期限または画面の状態が変わったため送信しませんでした。")
         }
