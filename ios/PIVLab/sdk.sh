@@ -18,5 +18,13 @@ cp yubikit-swift-*/LICENSE "$app/YubiKitLicense.txt"
 compile=(xcrun -sdk "$sdk" swiftc -sdk "$(xcrun -sdk "$sdk" --show-sdk-path)" -target "$triple" -parse-as-library -emit-module -emit-library -static -whole-module-optimization -Osize)
 "${compile[@]}" -swift-version 5 -module-name Logging -emit-module-path "$base/Logging.swiftmodule" swift-log-*/Sources/Logging/*.swift -o libLogging.a
 find yubikit-swift-*/YubiKit/YubiKit -type f -name '*.swift' -not -path '*.docc/*' > sources.txt
-"${compile[@]}" -swift-version 6 -module-name YubiKit -emit-module-path "$base/YubiKit.swiftmodule" -package-name YubiKit -I . -filelist sources.txt -o libYubiKit.a
+sources=()
+while IFS= read -r file; do sources+=("$file"); done < sources.txt
+echo "::notice::Building ${#sources[@]} sources for $triple"
+"${compile[@]}" -swift-version 6 -module-name YubiKit -emit-module-path "$base/YubiKit.swiftmodule" -package-name YubiKit -I . "${sources[@]}" -o libYubiKit.a
 )
+
+for artifact in Logging.swiftmodule YubiKit.swiftmodule libLogging.a libYubiKit.a; do
+  test -s "$base/$artifact" || { echo "::error::Missing $artifact"; exit 1; }
+done
+echo "::notice::Modules ready in $base"
