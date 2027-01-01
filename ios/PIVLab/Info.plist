@@ -4,6 +4,9 @@
 <key>CFBundleIdentifier</key><string>com.disnana.PIVLab</string>
 <key>CFBundleDisplayName</key><string>PIV Lab</string>
 <key>CFBundleExecutable</key><string>PIVLab</string>
+<key>CFBundleIconFiles</key><array><string>PIV120.png</string><string>PIV180.png</string></array>
+<key>CFBundleIcons</key><dict><key>CFBundlePrimaryIcon</key><dict><key>CFBundleIconFiles</key><array><string>PIV120</string><string>PIV180</string></array></dict></dict>
+<key>DTPlatformName</key><string>iphoneos</string>
 <key>CFBundleName</key><string>PIVLab</string>
 <key>CFBundleVersion</key><string>1</string>
 <key>CFBundleShortVersionString</key><string>0.1</string>

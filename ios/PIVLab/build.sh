@@ -11,11 +11,13 @@ xcrun --sdk macosx swiftc -parse-as-library ios/PIVLab/Proof.swift "$work/ProofT
 app=$work/Payload/PIVLab.app
 mkdir -p "$app"
 cp ios/PIVLab/Info.plist "$app"
+cp ios/PIVLab/PIV*.png "$app/"
 plutil -lint "$app/Info.plist"
-xcrun -sdk iphoneos swiftc -swift-version 5 -parse-as-library -target arm64-apple-ios26.0 -O -sdk "$(xcrun -sdk iphoneos --show-sdk-path)" ios/PIVLab/*.swift -o "$app/PIVLab"
+xcrun -sdk iphoneos swiftc -swift-version 5 -parse-as-library -target arm64-apple-ios26.0 -Xlinker -no_adhoc_codesign -O -sdk "$(xcrun -sdk iphoneos --show-sdk-path)" ios/PIVLab/*.swift -o "$app/PIVLab"
 xcrun lipo "$app/PIVLab" -verify_arch arm64
 cd "$work"
 ditto -ck --keepParent Payload "$out/PIVLab.ipa"
 cd "$out"
 unzip -tq PIVLab.ipa
 shasum -a 256 PIVLab*.ipa > PIVLab.sha256
+cat PIVLab.sha256
