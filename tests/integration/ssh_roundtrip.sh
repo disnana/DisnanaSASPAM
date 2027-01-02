@@ -68,6 +68,9 @@ sudo python3 tests/integration/decision_bot.py approve --user "$USER" --timeout 
 BOT_PID=$!
 sudo saspam test
 wait "$BOT_PID"
+if [[ ${GITHUB_ACTIONS:-} == true && ${TEST_RUNNER_KIND:-} == github-hosted ]]; then
+  bash tests/integration/update_test_user.sh
+fi
 sudo saspam enable --ack-recovery --ack-tested
 grep -Fq 'account required /usr/local/lib/security/pam_saspam.so' /etc/pam.d/sshd
 

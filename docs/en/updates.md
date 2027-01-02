@@ -1,6 +1,6 @@
-# Updates, downgrades and automated rollback (v1.1.0-beta.6)
+# Updates, downgrades and automated rollback (v1.1.0-beta.7)
 
-> **v1.1.0-beta.6** · Test environments only. Stable remains v1.0.0. The v1.0.0 update menu lists this beta. Avoid `--latest` if you want to stay on stable. [GitHub Release](https://github.com/disnana/DisnanaSASPAM/releases/tag/v1.1.0-beta.6)
+> **v1.1.0-beta.7** · Test environments only. Stable remains v1.0.0. The v1.0.0 update menu lists this beta. Avoid `--latest` if you want to stay on stable. [GitHub Release](https://github.com/disnana/DisnanaSASPAM/releases/tag/v1.1.0-beta.7)
 
 [日本語](../updates.md) | **English** · [Documentation index](../README.md) · [English README](../../README.en.md)
 
@@ -12,21 +12,21 @@ The SASPAM update transaction is designed to **keep the SSH PAM account hook ins
 - Confirm `sudo saspam doctor` and `sudo saspam test` have succeeded with the current configuration
 - Record your currently installed version with `sudo cat /var/lib/saspam/installed-version`
 - If SASPAM is currently enabled, plan for new logins to be denied while the coordinator restarts
-- Use a disposable Ubuntu VM to rehearse updates and recovery first; v1.1.0-beta.6 is not independently audited and is not recommended for production SSH servers
+- Use a disposable Ubuntu VM to rehearse updates and recovery first; v1.1.0-beta.7 is not independently audited and is not recommended for production SSH servers
 
 ## Commands
 
-These examples upgrade an older installation that already has the updater (alpha.4 or later) to v1.1.0-beta.6. Alpha.3 and earlier require the separate legacy procedure below.
+These examples upgrade an older installation that already has the updater (alpha.4 or later) to v1.1.0-beta.7. Alpha.3 and earlier require the separate legacy procedure below.
 
 ```bash
 # Download/check the requested release without switching live files
-sudo saspam update --version v1.1.0-beta.6 --dry-run
+sudo saspam update --version v1.1.0-beta.7 --dry-run
 
 # Upgrade an older installation to the published release
-sudo saspam update --version v1.1.0-beta.6
+sudo saspam update --version v1.1.0-beta.7
 ```
 
-If this beta is already installed, an intentional reinstall requires `--allow-reinstall`. A same-version preflight also needs this flag: `sudo saspam update --version v1.1.0-beta.6 --allow-reinstall --dry-run`. Rollback restores a committed update backup; it does not undo the initial installation.
+If this beta is already installed, an intentional reinstall requires `--allow-reinstall`. A same-version preflight also needs this flag: `sudo saspam update --version v1.1.0-beta.7 --allow-reinstall --dry-run`. Rollback restores a committed update backup; it does not undo the initial installation.
 
 Only when deliberately selecting an older, compatibility-reviewed tag should you add `--allow-downgrade`. Downgrading to an alpha is not the normal update path. Never force a release that cannot read the current configuration or support the update/recovery protocol.
 
@@ -53,11 +53,11 @@ Alpha.3 and earlier do **not** ship the update transaction helper. The following
 
 1. Confirm your recovery console, preserve an active admin SSH session and securely back up the secret configuration
 2. Run `sudo saspam disable` and verify with `sudo saspam status` before replacing components. SASPAM approval is absent during this interval, so control access while migrating
-3. Install v1.1.0-beta.6 using the explicitly versioned [installation command](installation.md)
+3. Install v1.1.0-beta.7 using the explicitly versioned [installation command](installation.md)
 4. **Run `sudo saspam setup` for every legacy migration** to review/save the configuration and restart the daemon and Bot. The installer alone does not restart running old processes. Alpha.1's old user-ID settings are incompatible and must be replaced with role-based settings. Then run `sudo saspam doctor` and complete a real Discord approval via `sudo saspam test`
 5. Enable the gate only after successful tests, with `sudo saspam enable --ack-recovery --ack-tested`, and test from another SSH connection
 
-Alpha.4 and later use `sudo saspam update --version v1.1.0-beta.6` with the existing PAM hook kept in place, subject to compatibility and recovery checks. Alpha.4 requires the explicit version; an intermediate installation of alpha.5 is not required by the updater.
+Alpha.4 and later use `sudo saspam update --version v1.1.0-beta.7` with the existing PAM hook kept in place, subject to compatibility and recovery checks. Alpha.4 requires the explicit version; an intermediate installation of alpha.5 is not required by the updater.
 
 ## Why new-SSH blocking is not supported yet
 
@@ -83,4 +83,8 @@ sudo saspam update --list
 sudo saspam update --latest
 ```
 
-The CLI retrieves recent published GitHub Releases and offers an interactive selector showing newer/current/older status. Only Releases with a compatible architecture archive and SHA256SUMS appear. **`--latest` includes prereleases**, unlike omitting the installer's version (which selects the latest stable Release). Use `--version v1.1.0-beta.6` to pin this beta. A downgrade must be explicitly authorized
+The CLI retrieves recent published GitHub Releases and offers an interactive selector showing newer/current/older status. Only Releases with a compatible architecture archive and SHA256SUMS appear. **`--latest` includes prereleases**, unlike omitting the installer's version (which selects the latest stable Release). Use `--version v1.1.0-beta.7` to pin this beta. A downgrade must be explicitly authorized
+
+## Approval test account
+
+When upgrading from beta.5 or beta.6, enter an authorized SSH account when the new binary starts its test. For noninteractive selection use `sudo env SASPAM_TEST_USER=ubuntu /usr/local/bin/saspam update --version v1.1.0-beta.7`. Once beta.7 is installed, choose before service replacement or use `--test-user ubuntu`. Normal authorization and rollback still apply.

@@ -121,8 +121,10 @@ fn relation(target:&Version,current:Option<&Version>,language:&str)->String {
 
 pub fn run(args:&[String])->Result<(),String>{
     root()?;
+    let (options, test_user) = split_test_user(args)?;
+    let args = options.as_slice();
     if args.iter().any(|s|s=="--rollback" || s=="--version") {
-        return invoke_helper(args);
+        return invoke_helper(args, test_user);
     }
     // All other existing flags are forwarded after a release has been selected.
     let auto=args.iter().any(|s|s=="--latest");
@@ -194,11 +196,42 @@ pub fn run(args:&[String])->Result<(),String>{
             "Confirm console recovery and an open SSH session. Proceed? (yes/no)"))? {
         return Ok(());
     }
-    invoke_helper(&forwarded)
+    invoke_helper(&forwarded, test_user)
 }
 
-fn invoke_helper(args:&[String])->Result<(),String>{
-    let outcome=Command::new("bash").arg(HELPER).args(args)
+fn split_test_user(args: &[String]) -> Result<(Vec<String>, Option<String>), String> {
+    let mut options = Vec::new();
+    let mut user = None;
+    let mut it = args.iter();
+    while let Some(arg) = it.next() {
+        if arg == "--test-user" {
+            if user.is_some() { return Err("Duplicate --test-user".into()); }
+            let value = it.next().ok_or("Missing --test-user USER")?;
+            if value.starts_with("--") { return Err("Missing --test-user USER".into()); }
+            user = Some(crate::valid_test_user(value)?);
+        } else {
+            options.push(arg.clone());
+        }
+    }
+    if user.is_some() && options.iter().any(|a| matches!(a.as_str(), "--list" | "--rollback" | "--skip-approval-test")) {
+        return Err("--test-user requires an update with approval testing".into());
+    }
+    Ok((options, user))
+}
+
+fn invoke_helper(args:&[String], user:Option<String>)->Result<(),String>{
+    let mut command = Command::new("bash");
+    command.arg(HELPER).args(args);
+    if !args.iter().any(|a| matches!(a.as_str(), "--rollback" | "--skip-approval-test" | "--dry-run" | "--allow-downgrade")) {
+        let target = match user {
+            Some(name) => name,
+            None => crate::test_target(&[], crate::mobile_required())?,
+        };
+        command.arg("--test-user").arg(target);
+    } else if let Some(name) = user {
+        command.arg("--test-user").arg(name);
+    }
+    let outcome=command
         .status().map_err(|e|format!("Cannot start updater: {e}"))?;
     if outcome.success(){Ok(())}else{Err(format!("Update failed: {outcome}"))}
 }
@@ -206,6 +239,20 @@ fn invoke_helper(args:&[String])->Result<(),String>{
 #[cfg(test)]
 mod tests{
     use super::*;
+
+    #[test]
+    fn update_test_user_is_explicit_and_never_a_control_flag() {
+        for option in ["--latest", "--version"] {
+            let args = [option.to_string(), "--test-user".into(), "deploy".into()];
+            let (rest, user) = split_test_user(&args).unwrap();
+            assert_eq!(rest, [option]);
+            assert_eq!(user.as_deref(), Some("deploy"));
+        }
+        for raw in ["--test-user", "--test-user --latest", "--test-user a --test-user b",
+                    "--test-user a/b", "--test-user a --skip-approval-test", "--rollback --test-user a"] {
+            assert!(split_test_user(&raw.split_whitespace().map(String::from).collect::<Vec<_>>()).is_err());
+        }
+    }
     fn asset(tag:&str)->Value {
         serde_json::json!({
             "tag_name":tag, "draft":false, "prerelease":tag.contains('-'),

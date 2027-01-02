@@ -16,6 +16,16 @@ private struct Event: Identifiable, Codable {
     let id: UUID
     let date: Date
     let host, result: String
+
+    var appearance: (symbol: String, color: Color) {
+        switch result {
+        case "承認済み": return ("checkmark.circle.fill", .green)
+        case "拒否済み": return ("xmark.circle.fill", .red)
+        case "期限切れ": return ("clock.badge.xmark", .secondary)
+        case "ほかの承認待ち": return ("hourglass", .orange)
+        default: return ("info.circle", .secondary)
+        }
+    }
 }
 
 @MainActor private final class Inbox: ObservableObject {
@@ -129,6 +139,12 @@ private struct Event: Identifiable, Codable {
             }
             items.removeAll { $0.id == item.id }
             path = []
+        } catch let expired as DecisionExpired {
+            record(Event(id:UUID(), date:Date(), host:item.request.user+"@"+item.request.serverName,
+                         result:"期限切れ"))
+            items.removeAll { $0.id == item.id }
+            path = []
+            self.error = expired.localizedDescription
         } catch { self.error = error.localizedDescription }
     }
 }
@@ -163,14 +179,16 @@ private struct Home: View {
             }.tabItem { Label("サーバー",systemImage:"server.rack") }.tag(1)
             NavigationStack {
                 List(box.history) { event in
-                    HStack {
+                    HStack(alignment:.top, spacing:12) {
+                        Image(systemName:event.appearance.symbol)
+                            .font(.title3).foregroundStyle(event.appearance.color)
+                            .accessibilityHidden(true)
                         VStack(alignment:.leading,spacing:4) {
                             Text(event.host).font(.headline)
+                            Text(event.result).font(.subheadline.weight(.medium))
                             Text(event.date.formatted()).font(.caption).foregroundStyle(.secondary)
                         }
-                        Spacer()
-                        Text(event.result).font(.subheadline)
-                    }
+                    }.accessibilityElement(children:.combine)
                 }.overlay { if box.history.isEmpty { ContentUnavailableView("履歴はありません",systemImage:"clock") } }
                 .navigationTitle("履歴").toolbar {
                     Button("消去",role:.destructive) { clear = true }.disabled(box.history.isEmpty)
@@ -186,12 +204,12 @@ private struct Home: View {
                         LabeledContent("接続",value:"Tailscale · TLS 1.3")
                     }
                     Section {
-                        Picker("承認要求の確認",selection:$polling) {
-                            Text("開いたとき＋使用中は10秒ごと").tag(true)
-                            Text("手動").tag(false)
-                        }.pickerStyle(.inline)
-                    } footer: { Text("手動のときは右上の更新ボタンか、一覧を下に引いて確認できます。バックグラウンド通知はサーバー側の sudo saspam で Bark または ntfy を設定してください。") }
-                    Section { LabeledContent("SSH承認",value:"0.6.1") } footer: {
+                        Toggle("使用中に自動確認", isOn:$polling)
+                    } footer: {
+                        Text("オンにすると、アプリを開いたときに確認し、使用中は10秒ごとに更新します。自動確認がオフでも、右上の更新ボタンや下へのスワイプで確認できます。")
+                        Text("バックグラウンド通知はサーバーの sudo saspam で Bark または ntfy を設定してください。")
+                    }
+                    Section { LabeledContent("SSH承認",value:"0.6.2") } footer: {
                         Text("履歴はこのiPhoneに最新100件まで保存します。Face IDの登録を変更した場合は端末の再登録が必要です。")
                     }
                 }.navigationTitle("設定")
@@ -199,7 +217,11 @@ private struct Home: View {
         }
         .safeAreaInset(edge:.top) {
             if let event = box.receipt {
-                Label(event.host + " · " + event.result, systemImage:"checkmark.circle.fill")
+                Label {
+                    Text(event.host + " · " + event.result)
+                } icon: {
+                    Image(systemName:event.appearance.symbol).foregroundStyle(event.appearance.color)
+                }
                     .font(.subheadline.weight(.medium)).padding().background(.regularMaterial,in:Capsule())
                     .accessibilityAddTraits(.updatesFrequently)
             }
@@ -312,7 +334,11 @@ private struct Review: View {
                         else if tick.date >= r.deadline || !box.items.contains(item) { Text("この要求は現在承認できません。") }
                         else {
                             Button { Task { await box.decide(item,allow:true) } } label: {
-                                Label("Face IDで承認",systemImage:"faceid").font(.headline).frame(maxWidth:.infinity,minHeight:40)
+                                HStack(spacing:8) {
+                                    Image(systemName:"faceid").accessibilityHidden(true)
+                                    Text("Face IDで承認").multilineTextAlignment(.center)
+                                    Image(systemName:"faceid").hidden().accessibilityHidden(true)
+                                }.font(.headline).frame(maxWidth:.infinity,minHeight:40)
                             }.buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
                             Button("接続を拒否",role:.destructive) { Task { await box.decide(item,allow:false) } }
                                 .buttonStyle(.borderless).frame(minHeight:44)

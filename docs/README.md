@@ -1,6 +1,6 @@
 # DisnanaSASPAM ドキュメント / Documentation
 
-> **v1.1.0-beta.6** は検証用です。安定版は v1.0.0 です。v1.0.0 の更新メニューと `--latest` もこのベータを選択できます。安定版を維持する場合は `--latest` を使用しないでください。[GitHub Release](https://github.com/disnana/DisnanaSASPAM/releases/tag/v1.1.0-beta.6)
+> **v1.1.0-beta.7** は検証用です。安定版は v1.0.0 です。v1.0.0 の更新メニューと `--latest` もこのベータを選択できます。安定版を維持する場合は `--latest` を使用しないでください。[GitHub Release](https://github.com/disnana/DisnanaSASPAM/releases/tag/v1.1.0-beta.7)
 
 [**日本語**](../README.md) | [**English**](../README.en.md)
 

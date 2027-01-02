@@ -8,10 +8,16 @@ TAG=""
 DOWNGRADE=0
 REINSTALL=0
 SKIP_TEST=0
+TEST_ARGS=()
 DRY_RUN=0
 MANUAL_ROLLBACK=0
 while (( $# > 0 )); do
   case "$1" in
+    --test-user)
+      [[ ${#TEST_ARGS[@]} == 0 && ${2:-} =~ ^[a-zA-Z0-9_.-]{1,64}$ && $2 != --* ]] || {
+        echo 'Invalid or duplicate --test-user USER' >&2; exit 2;
+      }
+      TEST_ARGS=(--user "$2"); shift 2 ;;
     --version) TAG="${2:?missing release tag}"; shift 2 ;;
     --allow-downgrade) DOWNGRADE=1; shift ;;
     --allow-reinstall) REINSTALL=1; shift ;;
@@ -222,7 +228,7 @@ if [[ $(cat "$TX/was-active-daemon") == 1 ]]; then systemctl is-active --quiet s
 if [[ $(cat "$TX/was-active-bot") == 1 ]]; then systemctl is-active --quiet saspam-discord.service; fi
 if (( SKIP_TEST == 0 )); then
   echo 'The new version needs an SSH approval test; this is not an SSH bypass.'
-  timeout --foreground -k 5 200 /usr/local/bin/saspam test || {
+  timeout --foreground -k 5 200 /usr/local/bin/saspam test "${TEST_ARGS[@]}" || {
     echo 'New version was not approved. Restoring previous version.' >&2; exit 1;
   }
 fi

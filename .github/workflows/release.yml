@@ -2,9 +2,9 @@ name: Release
 
 on:
   push:
-    branches: [main, "release/1.1.0-beta.6"]
+    branches: [main, "release/1.1.0-beta.7"]
     tags: ['v*']
-    paths: [VERSION, "release/beta-6.md"]
+    paths: [VERSION, "release/beta-7.md"]
   pull_request:
   workflow_dispatch:
 
@@ -55,6 +55,8 @@ jobs:
           sudo bash tests/integration/native_tls.sh
       - name: Real SSH login approval/denial regression (amd64)
         if: matrix.arch == 'amd64'
+        env:
+          TEST_RUNNER_KIND: ${{ runner.environment }}
         run: bash tests/integration/ssh_roundtrip.sh
       - name: Test mobile menu and hybrid rollback
         if: matrix.arch == 'amd64'
@@ -97,12 +99,19 @@ jobs:
 
   iphone:
     runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: read
     steps:
-      - name: Include the verified iOS 0.6.1 build 9 without rebuilding
+      - uses: actions/download-artifact@v4
+        with:
+          name: iphone-unsigned-ipa
+          path: dist
+          run-id: 53274152448
+          github-token: ${{ github.token }}
+      - name: Verify SSH Approval 0.6.2 build 10
         run: |
-          mkdir -p dist
-          curl --proto '=https' --tlsv1.2 -fsSL --retry 3 -o dist/DisnanaApproval.ipa https://github.com/disnana/DisnanaSASPAM/releases/download/ios-v0.6.1/DisnanaApproval.ipa
-          echo 'b7d335939c0d3c8aeaad24ec6f0293c5bde72966532a2bdb1134b196541b0759  dist/DisnanaApproval.ipa' | sha256sum -c -
+          echo 'de0849cfe68b9e274eef8fa22e735dd919dbf070c9b6d8c923def8bc4bbabf13  dist/DisnanaApproval.ipa' | sha256sum -c -
       - uses: actions/upload-artifact@v4
         with:
           name: release-iphone
@@ -136,7 +145,7 @@ jobs:
             exit 0
           fi
           if [[ "$GITHUB_REF_TYPE" == "branch" ]]; then
-            [[ "$GITHUB_REF_NAME" == "main" || ( "$GITHUB_REF_NAME" == "release/1.1.0-beta.6" && "$TAG" == "v1.1.0-beta.6" ) ]] || exit 1
+            [[ "$GITHUB_REF_NAME" == "main" || ( "$GITHUB_REF_NAME" == "release/1.1.0-beta.7" && "$TAG" == "v1.1.0-beta.7" ) ]] || exit 1
             if [[ "$TAG" != *-* ]]; then
               # Stable tags require explicit, version-specific approval in-tree.
               [[ "$TAG" == "v1.0.0" ]] && grep -Fxq "$TAG" release/stable-approved || {
@@ -171,7 +180,7 @@ jobs:
             integrations/mobile/{gateway.py,verifier.py,requirements.txt} \
             systemd/saspam-mobile-{gateway,verifier}.service docs/iphone.md
           sha256sum DisnanaApproval.ipa saspam-*.tar.gz "$AUDIT_ASSET" "$MOBILE_ASSET" > SHA256SUMS
-          args=(--title "DisnanaSASPAM $TAG" --notes-file ../release/beta-6.md)
+          args=(--title "DisnanaSASPAM $TAG" --notes-file ../release/beta-7.md)
           if [[ "$TAG" == *-* ]]; then args+=(--prerelease --latest=false); fi
           gh release create "$TAG" "${args[@]}" SHA256SUMS DisnanaApproval.ipa saspam-*.tar.gz "$AUDIT_ASSET" "$MOBILE_ASSET"
 
@@ -217,13 +226,21 @@ jobs:
           sudo runuser -u saspam-bot -- /opt/saspam/venv/bin/python -c 'import discord; print(discord.__version__)'
           ! grep -q pam_saspam.so /etc/pam.d/sshd
           if [[ "${{ matrix.runner }}" == "ubuntu-24.04" && "${{ matrix.arch }}" == "amd64" ]]; then
-            # Verify that the previously shipped CLI actually lists the new release.
-            curl --proto '=https' --tlsv1.2 -fsSL --retry 3 -o previous.tar.gz https://github.com/disnana/DisnanaSASPAM/releases/download/v1.1.0-beta.5/saspam-v1.1.0-beta.5-linux-amd64.tar.gz
-            echo '96713e5b419b95b5c57eded9edaf8a1ca9d2dae2ff6859284634321b9161edbf  previous.tar.gz' | sha256sum -c -
-            mkdir previous
-            tar -xzf previous.tar.gz -C previous saspam
-            sudo ./previous/saspam update --list | tee previous.list
-            grep -F "  $TAG  [" previous.list
+            # Both previous clients must see this release as an installable asset.
+            for n in 5 6; do
+              prev=v1.1.0-beta.$n
+              if [[ $n == 5 ]]; then
+                pin=96713e5b419b95b5c57eded9edaf8a1ca9d2dae2ff6859284634321b9161edbf
+              else
+                pin=e2bd5cb87349a188affc57c0a5ae706cb3dfb5e435bc56c11beb1b444a14ef2e
+              fi
+              curl --proto '=https' --tlsv1.2 -fsSL --retry 3 -o previous.tar.gz "https://github.com/disnana/DisnanaSASPAM/releases/download/$prev/saspam-$prev-linux-amd64.tar.gz"
+              echo "$pin  previous.tar.gz" | sha256sum -c -
+              mkdir "$prev"
+              tar -xzf previous.tar.gz -C "$prev" saspam
+              sudo "./$prev/saspam" update --list | tee "$prev.list"
+              grep -F "  $TAG  [" "$prev.list"
+            done
             bash tests/integration/published_upgrade.sh
           fi
           sudo saspam uninstall --yes

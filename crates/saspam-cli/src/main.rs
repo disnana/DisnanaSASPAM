@@ -56,7 +56,7 @@ fn update_version(args: &[String]) -> Result<(), String> {
 
 fn help() {
     let lang = settings::current_language();
-    let common = "\n  sudo saspam doctor / test / status\n  sudo saspam test [--user USER]\n  sudo saspam enable --ack-recovery --ack-tested\n  sudo saspam disable\n  sudo saspam security audit|apply|rollback\n  sudo saspam uninstall --yes";
+    let common = "\n  sudo saspam doctor / test / status\n  sudo saspam test [--user USER]\n  sudo saspam update [--test-user USER]\n  sudo saspam enable --ack-recovery --ack-tested\n  sudo saspam disable\n  sudo saspam security audit|apply|rollback\n  sudo saspam uninstall --yes";
     if lang == "en" {
         println!("DisnanaSASPAM v{} | SSH post-authentication approval\n  saspam / saspam menu            Interactive dashboard\n  sudo saspam setup               Initial setup / language\n  sudo saspam config              Partial settings menu\n  sudo saspam config show         Display current settings\n  sudo saspam config set language ja|en [--ack-interruption]\n  sudo saspam config set mentions roles|everyone|none\n  sudo saspam config set ntfy on|off|topic [VALUE]\n  sudo saspam config set bark on|off|key\n  sudo saspam config set approval discord|iphone|iphone-2|both|either --ack-recovery [--ack-either] [--enroll] [--ack-interruption]\n  sudo saspam iphone / sudo saspam bark\n  sudo saspam config set auth-methods off|experimental\n  sudo saspam notify test ntfy|bark|all\n  sudo saspam update / update --latest / update --list
   sudo saspam update --version vX.Y.Z[-alpha.N]{}\nConsole, sudo, su are not modified.",env!("CARGO_PKG_VERSION"),common);
@@ -326,23 +326,56 @@ fn test_target(args: &[String], mobile: bool) -> Result<String, String> {
         _ => return Err("Usage: sudo saspam test [--user USER]".into()),
     }
     let default = env::var("SUDO_USER").unwrap_or_default();
-    if !mobile { return valid_test_user(if default.is_empty() { "root" } else { &default }); }
     let default = if default == "root" { "" } else { &default };
-    // Legacy update helpers run timeout in a separate process group without terminal input.
-    let interactive = io::stdin().is_terminal() && unsafe { libc::tcgetpgrp(0) == libc::getpgrp() };
-    if interactive {
-        let name = ask(tr("テスト対象のSSHユーザー（端末に許可する名前）",
-                          "SSH user for the test (authorized on the phone)"), default)?;
-        return valid_test_user(&name);
+    if test_prompt_available() {
+        loop {
+            let name = ask(tr("テスト対象のSSHユーザー（権限は変更しません。中止は /cancel）",
+                              "SSH user for approval test (no permission changes, /cancel to stop)"), default)?;
+            if name == "/cancel" || name.is_empty() {
+                return Err(tr("テストを中止しました", "Test cancelled").into());
+            }
+            match valid_test_user(&name) {
+                Ok(user) => return Ok(user),
+                Err(message) => eprintln!("{message}"),
+            }
+        }
     }
+    if !mobile && default.is_empty() { return Ok("root".into()); }
     valid_test_user(default)
+}
+
+fn test_prompt_available() -> bool {
+    if !io::stdin().is_terminal() { return false; }
+    let foreground = unsafe { libc::tcgetpgrp(0) };
+    if foreground <= 0 { return false; }
+    if unsafe { libc::getpgrp() } == foreground { return true; }
+
+    // beta.5 wraps the new CLI in GNU timeout without --foreground. Only the
+    // test child may rejoin its own foreground updater. Never take over a tty
+    // from another job or change the terminal's foreground process group.
+    let parent = unsafe { libc::getppid() };
+    if parent != unsafe { libc::getpgrp() } { return false; }
+    let Ok(exe) = fs::read_link(format!("/proc/{parent}/exe")) else { return false };
+    if exe != Path::new("/usr/bin/timeout") && exe != Path::new("/bin/timeout") { return false; }
+    let Ok(status) = fs::read_to_string(format!("/proc/{parent}/status")) else { return false };
+    let Some(updater) = status.lines().find_map(|line| line.strip_prefix("PPid:"))
+        .and_then(|pid| pid.trim().parse::<i32>().ok()) else { return false };
+    if updater <= 1 || unsafe { libc::getpgid(updater) } != foreground { return false; }
+    let Ok(argv) = fs::read(format!("/proc/{updater}/cmdline")) else { return false };
+    if argv.split(|b| *b == 0).nth(1) != Some(b"/usr/local/lib/saspam/update.sh".as_slice()) {
+        return false;
+    }
+    unsafe { libc::setpgid(0, foreground) == 0 && libc::tcgetpgrp(0) == foreground }
 }
 
 fn test_login() -> Result<(), String> { test_with_args(&[]) }
 
 fn test_with_args(args: &[String]) -> Result<(), String> {
     root()?;
-    let user = test_target(args, mobile_required())?;
+    let user = match (args.is_empty(), env::var_os("SASPAM_TEST_USER")) {
+        (true, Some(name)) => valid_test_user(&name.to_string_lossy())?,
+        _ => test_target(args, mobile_required())?,
+    };
     doctor()?;
     println!("SASPAM-CLI-TEST → {user}");
     if matches!(settings::current_method(), Ok("both" | "either")) {
