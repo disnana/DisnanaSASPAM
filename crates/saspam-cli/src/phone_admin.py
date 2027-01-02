@@ -71,6 +71,38 @@ def addresses(status):
     return result
 
 
+LEGACY_TARGET = "http://127.0.0.1:8786"
+
+
+def serve_status():
+    return json.loads(run("tailscale", "serve", "status", "--json", capture=True)) or {}
+
+
+def check_serve(routes, host):
+    tcp = routes.get("TCP", {})
+    web = {k: v for k, v in routes.get("Web", {}).items() if k.endswith(":443")}
+    if "443" not in tcp and not web:
+        return False
+    if (host and tcp.get("443") == {"HTTPS": True}
+            and not any(routes.get("AllowFunnel", {}).values())
+            and not routes.get("Foreground")
+            and any(web == {host + ":443": {"Handlers": {"/": {"Proxy": target}}}}
+                    for target in (LEGACY_TARGET, LEGACY_TARGET + "/"))):
+        return True
+    raise ValueError(tr(
+        "Serve が443番を使用中です。旧SASPAM専用と確認できないため変更しません。sudo tailscale serve status で確認してください。",
+        "Port 443 is not exclusively the legacy SASPAM route. No changes made. Check sudo tailscale serve status."))
+
+
+def release_legacy_route(routes):
+    confirm("旧SASPAMの転送先と一致します。Serve の HTTPS 443 → http://127.0.0.1:8786 を停止しますか？",
+            "Matches legacy SASPAM. Stop Serve HTTPS 443 → http://127.0.0.1:8786?")
+    if serve_status() != routes:
+        raise ValueError(tr("Serve 設定が変わったため中止しました。", "Serve changed. Aborted."))
+    run("tailscale", "serve", "--https=443", "off")
+    check_serve(serve_status(), "")
+
+
 def configure():
     if not shutil.which("tailscale"):
         install_tailscale()
@@ -90,9 +122,8 @@ def configure():
         raise ValueError("Tailscale IPv4 required")
     if subprocess.run(["systemctl", "is-active", "--quiet", "saspam-mobile-gateway"]).returncode == 0:
         raise ValueError("Switch to Discord before changing an active gateway")
-    routes = json.loads(run("tailscale","serve","status","--json",capture=True)) or {}
-    if "443" in routes.get("TCP",{}) or any(k.endswith(":443") for k in routes.get("Web",{})):
-        raise ValueError("Tailscale Serve already uses port 443. No routes were changed.")
+    routes = serve_status()
+    migrate = check_serve(routes, status.get("Self", {}).get("DNSName", "").rstrip("."))
     print("tailscale0",ip,"TCP 443")
     confirm("このIPでiPhoneアプリの接続を受け付けますか？", "Use this address for native approvals?")
     import base64, hashlib, ssl
@@ -112,6 +143,8 @@ def configure():
     next_env.write_text(f"SASPAM_IP={ip}\nSASPAM_PIN={pin}\n")
     if ENV.exists() and not (DIRECT/"previous.env").exists():
         shutil.copyfile(ENV,DIRECT/"previous.env")
+    if migrate:
+        release_legacy_route(routes)
     next_env.replace(ENV)
     print("SHA-256", pin)
 

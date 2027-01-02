@@ -35,3 +35,28 @@ class PhoneMenu(unittest.TestCase):
                 self.assertIn("SASPAM_PIN=",before)
                 admin.configure()
                 self.assertEqual(before,admin.ENV.read_text())
+
+    def test_legacy_serve(self):
+        host = "node.example.ts.net"
+        route = {"TCP":{"443":{"HTTPS":True},"8443":{"HTTPS":True}},
+                 "Web":{host+":443":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:8786"}}}}}
+        self.assertTrue(admin.check_serve(route,host))
+        for extra in [{"AllowFunnel":{host+":443":True}}, {"Foreground":{"x":{}}},
+                      {"TCP":{"443":{"TCPForward":"localhost:22"}}},
+                      {"Web":{host+":443":{"Handlers":{"/":{"Proxy":"http://localhost:9999"}}}}},
+                      {"Web":{**route["Web"],"other:443":{}}}]:
+            with self.assertRaises(ValueError):
+                admin.check_serve({**route,**extra},host)
+        with self.assertRaises(ValueError):
+            admin.check_serve(route,"other")
+        with patch.object(admin,"run") as run, patch("builtins.input",return_value="no"):
+            with self.assertRaises(SystemExit):
+                admin.release_legacy_route(route)
+            run.assert_not_called()
+        with patch.object(admin,"run") as run, patch("builtins.input",return_value="yes"), \
+                patch.object(admin,"serve_status",side_effect=[{},route,{"TCP":{"8443":{"HTTPS":True}}}]):
+            with self.assertRaises(ValueError):
+                admin.release_legacy_route(route)
+            run.assert_not_called()
+            admin.release_legacy_route(route)
+            run.assert_called_once_with("tailscale","serve","--https=443","off")

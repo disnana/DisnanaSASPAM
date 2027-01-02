@@ -1,10 +1,10 @@
-# インストール・セットアップ（v1.1.0-beta.4）
+# インストール・セットアップ（v1.1.0-beta.5）
 
-> **v1.1.0-beta.4** は検証用です。安定版は v1.0.0 です。v1.0.0 の更新メニューと `--latest` もこのベータを選択できます。安定版を維持する場合は `--latest` を使用しないでください。[GitHub Release](https://github.com/disnana/DisnanaSASPAM/releases/tag/v1.1.0-beta.4)
+> **v1.1.0-beta.5** は検証用です。安定版は v1.0.0 です。v1.0.0 の更新メニューと `--latest` もこのベータを選択できます。安定版を維持する場合は `--latest` を使用しないでください。[GitHub Release](https://github.com/disnana/DisnanaSASPAM/releases/tag/v1.1.0-beta.5)
 
 **日本語** | [English](en/installation.md) · [ドキュメント一覧](README.md) · [README](../README.md)
 
-> **v1.1.0-beta.4 / プレリリース**。独立したセキュリティ監査は未完了です。**本番SSHへ導入しないでください**。まず使い捨てUbuntu VMで検証し、SSHに依存しない復旧用コンソールと別の管理セッションを確保してください。
+> **v1.1.0-beta.5 / プレリリース**。独立したセキュリティ監査は未完了です。**本番SSHへ導入しないでください**。まず使い捨てUbuntu VMで検証し、SSHに依存しない復旧用コンソールと別の管理セッションを確保してください。
 
 ## 前提
 
@@ -12,10 +12,10 @@ Ubuntu 22.04 / 24.04（amd64 / arm64）がCIの実SSH/PAMテスト対象です�
 
 ## 公開版のインストール
 
-テスト用Ubuntuへの新規導入は、試験版のv1.1.0-beta.4を指定します。試験版という区分は本番運用の安全性を保証しません
+テスト用Ubuntuへの新規導入は、試験版のv1.1.0-beta.5を指定します。試験版という区分は本番運用の安全性を保証しません
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/disnana/DisnanaSASPAM/v1.1.0-beta.4/scripts/install.sh | sudo bash -s -- --version v1.1.0-beta.4
+curl -fsSL https://raw.githubusercontent.com/disnana/DisnanaSASPAM/v1.1.0-beta.5/scripts/install.sh | sudo bash -s -- --version v1.1.0-beta.5
 ```
 
 インストールだけではSSHのPAM保護を有効化しません。`--version`を省略するとGitHubの最新の正式Releaseを取得します。版を固定するには上記の指定を使ってください。SHA-256チェックサム照合は発行者の独立した署名確認とは異なるため、rootで実行する前にスクリプトの内容を確認してください。PAM保護中の上書きは拒否されます。既存環境には[更新ガイド](updates.md)を使ってください
@@ -108,7 +108,7 @@ sudo saspam notify test bark
 
 ### 初期バージョンからの更新
 
-alpha.3以前には更新コマンドがありません。alpha.4以降ではPAMを無効化せず `sudo saspam update --version v1.1.0-beta.4` を利用できます。設定互換性と復旧経路を確認し、[更新ガイド](updates.md)の事前検証・旧版移行手順に従ってください
+alpha.3以前には更新コマンドがありません。alpha.4以降ではPAMを無効化せず `sudo saspam update --version v1.1.0-beta.5` を利用できます。設定互換性と復旧経路を確認し、[更新ガイド](updates.md)の事前検証・旧版移行手順に従ってください
 
 ## 安全に設定を変更するには
 
@@ -116,8 +116,10 @@ alpha.3以前には更新コマンドがありません。alpha.4以降ではPAM
 
 [更新・ダウングレード](updates.md) · [復旧手順](recovery.md) · [English version](en/installation.md)
 
-## v1.1.0-beta.4：認証方式欄は標準で非表示
+## v1.1.0-beta.5：認証方式欄は標準で非表示
 
 **標準設定では認証方式欄を表示しません**。「不明」の欄も出しません。新規導入・更新とも設定が未指定ならOFFです。PAMとDiscordの承認判定は変わりません
 
 改造OpenSSHを別途検証・管理している利用者だけが、[実験的な表示](auth-method-display.md)を明示的なリスク・復旧確認付きで有効にできます。この設定はOpenSSHのパッチ適用・ビルド・置換を行いません。標準Ubuntuでは実験モードでも「不明」と表示されます。改造OpenSSHは本番サポート対象外で、FIDO実機検証と独立監査も未完了です。鍵本体や指紋、パスワードは転送しません
+
+iPhone連携で443番が使用中の場合は `sudo tailscale serve status` で確認します。443番が旧SASPAMの `http://127.0.0.1:8786` 専用で、Funnel が無効な場合のみ `sudo tailscale serve --https=443 off` で解除できます。ほかの転送は停止しないでください。追加サービス導入済みなら `sudo saspam iphone` で「Tailscale 接続設定」→「招待QR・JSONを発行」と進みます。
