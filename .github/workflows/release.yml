@@ -2,9 +2,9 @@ name: Release
 
 on:
   push:
-    branches: [main, "release/1.1.0-beta.8"]
+    branches: [main, "release/1.1.0-beta.9"]
     tags: ['v*']
-    paths: [VERSION, "release/beta-8.md"]
+    paths: [VERSION, "release/beta-9.md"]
   pull_request:
   workflow_dispatch:
 
@@ -138,7 +138,7 @@ jobs:
             exit 0
           fi
           if [[ "$GITHUB_REF_TYPE" == "branch" ]]; then
-            [[ "$GITHUB_REF_NAME" == "main" || ( "$GITHUB_REF_NAME" == "release/1.1.0-beta.8" && "$TAG" == "v1.1.0-beta.8" ) ]] || exit 1
+            [[ "$GITHUB_REF_NAME" == "main" || ( "$GITHUB_REF_NAME" == "release/1.1.0-beta.9" && "$TAG" == "v1.1.0-beta.9" ) ]] || exit 1
             if [[ "$TAG" != *-* ]]; then
               # Stable tags require explicit, version-specific approval in-tree.
               [[ "$TAG" == "v1.0.0" ]] && grep -Fxq "$TAG" release/stable-approved || {
@@ -173,7 +173,7 @@ jobs:
             integrations/mobile/{gateway.py,verifier.py,requirements.txt} \
             systemd/saspam-mobile-{gateway,verifier}.service docs/iphone.md
           sha256sum DisnanaApproval.ipa saspam-*.tar.gz "$AUDIT_ASSET" "$MOBILE_ASSET" > SHA256SUMS
-          args=(--title "DisnanaSASPAM $TAG" --notes-file ../release/beta-8.md)
+          args=(--title "DisnanaSASPAM $TAG" --notes-file ../release/beta-9.md)
           if [[ "$TAG" == *-* ]]; then args+=(--prerelease --latest=false); fi
           gh release create "$TAG" "${args[@]}" SHA256SUMS DisnanaApproval.ipa saspam-*.tar.gz "$AUDIT_ASSET" "$MOBILE_ASSET"
 
@@ -219,22 +219,30 @@ jobs:
           sudo runuser -u saspam-bot -- /opt/saspam/venv/bin/python -c 'import discord; print(discord.__version__)'
           ! grep -q pam_saspam.so /etc/pam.d/sshd
           if [[ "${{ matrix.runner }}" == "ubuntu-24.04" && "${{ matrix.arch }}" == "amd64" ]]; then
-            # All three previous clients must see this release as an installable asset.
-            for n in 5 6 7; do
+            # All four previous clients must see this release as an installable asset.
+            for n in 8 7 6 5; do
               prev=v1.1.0-beta.$n
               if [[ $n == 5 ]]; then
                 pin=96713e5b419b95b5c57eded9edaf8a1ca9d2dae2ff6859284634321b9161edbf
               elif [[ $n == 6 ]]; then
                 pin=e2bd5cb87349a188affc57c0a5ae706cb3dfb5e435bc56c11beb1b444a14ef2e
-              else
+              elif [[ $n == 7 ]]; then
                 pin=e142bfcdd1ea5834ae62b2becd776c220a4d0c14b351e003b4a0a453b2e5dcf1
+              else
+                pin=8ecef1359dff7d50a73307a7c6105ebcd80b81a64cb864bdf8cfcc4ceb7f4eb7
               fi
               curl --proto '=https' --tlsv1.2 -fsSL --retry 3 -o previous.tar.gz "https://github.com/disnana/DisnanaSASPAM/releases/download/$prev/saspam-$prev-linux-amd64.tar.gz"
               echo "$pin  previous.tar.gz" | sha256sum -c -
               mkdir "$prev"
               tar -xzf previous.tar.gz -C "$prev" saspam
-              sudo "./$prev/saspam" update --list | tee "$prev.list"
-              grep -F "  $TAG  [" "$prev.list"
+              for attempt in 1 2 3; do
+                if sudo "./$prev/saspam" update --list > "$prev.list" && grep -F "  $TAG  [" "$prev.list"; then
+                  echo "Verified $prev lists $TAG"
+                  break
+                fi
+                if [[ $attempt == 3 ]]; then exit 1; fi
+                sleep $((attempt * 10))
+              done
             done
             bash tests/integration/published_upgrade.sh
           fi

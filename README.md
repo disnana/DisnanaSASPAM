@@ -1,12 +1,12 @@
 # DisnanaSASPAM
 
-**[SSH承認 0.6.2](https://github.com/disnana/DisnanaSASPAM/releases/tag/v1.1.0-beta.8)**　beta.5の端末登録は継続利用できます。beta.4以前のiPhone連携中は、更新前にDiscord単独に切り替えて承認テストを完了し、更新後に新しいQRで登録してください。
+**[SSH承認 0.6.2](https://github.com/disnana/DisnanaSASPAM/releases/tag/v1.1.0-beta.9)**　beta.5の端末登録は継続利用できます。beta.4以前のiPhone連携中は、更新前にDiscord単独に切り替えて承認テストを完了し、更新後に新しいQRで登録してください。
 
 **Bark通知**　`sudo saspam` →「4. Bark / ntfy 通知設定・テスト」→「1. Bark通知設定・端末管理」で、最大8台の通知先、接続元IP・ユーザー名・サーバー名の表示、テスト送信を管理できます。
 
 **iPhone＋Face ID**　更新後は `sudo saspam` →「10. iPhone連携管理」→「1. 初期セットアップ・端末登録」。[QR登録とハイブリッド承認](docs/iphone.md)
 
-> **v1.1.0-beta.8** は検証用です。安定版は v1.0.0 です。v1.0.0 の更新メニューと `--latest` もこのベータを選択できます。安定版を維持する場合は `--latest` を使用しないでください。[GitHub Release](https://github.com/disnana/DisnanaSASPAM/releases/tag/v1.1.0-beta.8)
+> **v1.1.0-beta.9** は検証用です。安定版は v1.0.0 です。v1.0.0 の更新メニューと `--latest` もこのベータを選択できます。安定版を維持する場合は `--latest` を使用しないでください。[GitHub Release](https://github.com/disnana/DisnanaSASPAM/releases/tag/v1.1.0-beta.9)
 
 **日本語** | [English](README.en.md)
 
@@ -14,7 +14,7 @@
 
 [実験機能のiPhone＋Face ID承認](docs/iphone.md)
 
-> **v1.1.0-beta.8 / プレリリース** — 独立したセキュリティ監査は未完了で、**本番SSHサーバーでの運用は推奨しません**。GitHub Actionsでは実際のSSH/PAM承認フローを検証済みですが、FIDO実機・Discord API全体のE2E・PAM有効状態での更新障害復旧には追加検証が必要です。必ず既存の管理用SSHセッションと、SSHに依存しない復旧用コンソールを確保してください
+> **v1.1.0-beta.9 / プレリリース** — 独立したセキュリティ監査は未完了で、**本番SSHサーバーでの運用は推奨しません**。GitHub Actionsでは実際のSSH/PAM承認フローを検証済みですが、FIDO実機・Discord API全体のE2E・PAM有効状態での更新障害復旧には追加検証が必要です。必ず既存の管理用SSHセッションと、SSHに依存しない復旧用コンソールを確保してください
 
 ## 主な機能
 
@@ -41,16 +41,16 @@ SSHの公開鍵 / FIDO / パスワード一次認証が成功
                     └─ 拒否・期限切れ・障害 → PAM_PERM_DENIED
 ```
 
-Discord Botは通常のDiscord APIへ接続するため、Tailscale・NetBirdは必須ではありません。プッシュ通知から直接承認するWeb画面は、v1.1.0-beta.8にはありません
+Discord Botは通常のDiscord APIへ接続するため、Tailscale・NetBirdは必須ではありません。プッシュ通知から直接承認するWeb画面は、v1.1.0-beta.9にはありません
 
 ## インストール（まずは使い捨てUbuntu VMで）
 
 検証対象はUbuntu 22.04・24.04のamd64・arm64、systemd、OpenSSH Serverです。その他のバージョンはすべての組み合わせを検証しているわけではありません
 
-**検証用の試験版v1.1.0-beta.8を明示して導入します**。試験版という区分は、独立した監査や本番運用の安全性を保証するものではありません
+**検証用の試験版v1.1.0-beta.9を明示して導入します**。試験版という区分は、独立した監査や本番運用の安全性を保証するものではありません
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/disnana/DisnanaSASPAM/v1.1.0-beta.8/scripts/install.sh | sudo bash -s -- --version v1.1.0-beta.8
+curl -fsSL https://raw.githubusercontent.com/disnana/DisnanaSASPAM/v1.1.0-beta.9/scripts/install.sh | sudo bash -s -- --version v1.1.0-beta.9
 ```
 
 GitHub Releaseのアーカイブと`SHA256SUMS`を取得・照合します。**インストールだけではSSHのPAM保護は有効化されません**。`--version`を省略するとGitHubの最新の正式Releaseを取得します。導入する版を固定するには上記の指定を使ってください。既存環境の更新は下記の更新手順を参照してください
@@ -126,7 +126,7 @@ Bark・ntfyは**通知専用**です。公開プッシュサービスへは接�
 
 SSH保護中の設定変更はサービスの再起動で一時的に承認要求が拒否されることがあります。CLIは変更前の確認を求め、検証・再起動に失敗した場合は旧設定への復旧を試みます。無停止変更の保証ではありません
 
-### 認証方式の表示（v1.1.0-beta.8）
+### 認証方式の表示（v1.1.0-beta.9）
 
 **標準設定では認証方式欄を表示しません**。パスワード・通常の公開鍵・FIDO鍵のいずれでも、Discord承認要求にはユーザー、接続元、承認期限と要求IDが表示されます。`不明（取得不可）` の欄も出しません
 
@@ -148,13 +148,13 @@ SSH保護を有効化済みの場合は、Botの再起動に伴う一時的な�
 
 2025年のSSHログ通知を作り直した読み取り専用の監査ツールを、[別のReleaseアセット](docs/ssh-auth-audit.md)として配布します。Ubuntu標準のOpenSSHを置き換えず、`Accepted password` / `Accepted publickey` などを解析してパスワード・通常の公開鍵・ECDSA-SK・Ed25519-SKを分類できます
 
-**SSHのPAM承認前に認証方式を表示する機能ではありません**。実SSH検証では`Accepted`ログが承認後にしか監視側へ届きません。v1.1.0-beta.8の承認Embedは認証方式欄を標準で非表示にしており、この監査ツールで実験モードの「不明」を解消することもできません。未確認の認証方式を推測して表示することもありません
+**SSHのPAM承認前に認証方式を表示する機能ではありません**。実SSH検証では`Accepted`ログが承認後にしか監視側へ届きません。v1.1.0-beta.9の承認Embedは認証方式欄を標準で非表示にしており、この監査ツールで実験モードの「不明」を解消することもできません。未確認の認証方式を推測して表示することもありません
 
 リリースファイルはSHA-256照合後に手動実行できます。自動起動・SSH保護への組み込みはありません。[導入・検証手順](docs/ssh-auth-audit.md)
 
 ### バージョン不要の更新（alpha.5以降）
 
-**alpha.4には自動選択機能がありません**。v1.1.0-beta.8を指定する下記の更新手順を使ってください。alpha.5以降はバージョン指定なしで候補を選べます
+**alpha.4には自動選択機能がありません**。v1.1.0-beta.9を指定する下記の更新手順を使ってください。alpha.5以降はバージョン指定なしで候補を選べます
 
 
 ```bash
@@ -163,16 +163,16 @@ sudo saspam update --list     # 利用可能な版と現在との差を表示
 sudo saspam update --latest   # 最新の配布版を自動選択
 ```
 
-対話メニューの「更新・ダウングレード」からも選択できます。**更新の`--latest`は試験版も含めた最新の互換Releaseを選びます**。v1.1.0-beta.8を選ぶ場合は`--version v1.1.0-beta.8`を使ってください。古いバージョンを選んだ場合は確認が必要です。現在の版を再配置するには `--allow-reinstall` を使います。各Releaseのチェックサムとアーキテクチャ互換性を確認したうえで、従来のFail Closed更新機構に処理を渡します
+対話メニューの「更新・ダウングレード」からも選択できます。**更新の`--latest`は試験版も含めた最新の互換Releaseを選びます**。v1.1.0-beta.9を選ぶ場合は`--version v1.1.0-beta.9`を使ってください。古いバージョンを選んだ場合は確認が必要です。現在の版を再配置するには `--allow-reinstall` を使います。各Releaseのチェックサムとアーキテクチャ互換性を確認したうえで、従来のFail Closed更新機構に処理を渡します
 
 ## 更新・ダウングレード・自動ロールバック
 
 ```bash
-sudo saspam update --version v1.1.0-beta.8 --dry-run
-sudo saspam update --version v1.1.0-beta.8
+sudo saspam update --version v1.1.0-beta.9 --dry-run
+sudo saspam update --version v1.1.0-beta.9
 ```
 
-既にv1.1.0-beta.8の場合は、意図した再配置に限って`--allow-reinstall`を追加します（同じ版の`--dry-run`にも必要です）。旧版への変更には`--allow-downgrade`が必要ですが、互換性を検証した版だけを指定してください。Alpha版へのダウングレードは通常の更新手順ではありません
+既にv1.1.0-beta.9の場合は、意図した再配置に限って`--allow-reinstall`を追加します（同じ版の`--dry-run`にも必要です）。旧版への変更には`--allow-downgrade`が必要ですが、互換性を検証した版だけを指定してください。Alpha版へのダウングレードは通常の更新手順ではありません
 
 直前の確定済み更新を取り消す必要がある場合だけ実行します：
 
@@ -211,7 +211,7 @@ sudo journalctl -u saspamd -u saspam-discord -n 100 --no-pager
 
 Botが停止しているときは勝手に承認されず、未承認要求は期限切れになります。認証デーモン停止時はPAMが拒否します。既存のSSHセッションや多重化済みのチャネルには再承認を要求しません
 
-実Discord APIのすべての経路、FIDOハードウェア、PAM有効状態の障害復旧、独立したセキュリティ監査、署名・provenance検証はv1.1.0-beta.8でも未完了です。本番SSHサーバーでの運用は推奨しません。DockerによるBot分離やVPN経由のBark/ntfy承認画面はv1.1.0-beta.8では提供していません
+実Discord APIのすべての経路、FIDOハードウェア、PAM有効状態の障害復旧、独立したセキュリティ監査、署名・provenance検証はv1.1.0-beta.9でも未完了です。本番SSHサーバーでの運用は推奨しません。DockerによるBot分離やVPN経由のBark/ntfy承認画面はv1.1.0-beta.9では提供していません
 
 ## ドキュメント / Documentation
 
