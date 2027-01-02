@@ -99,17 +99,11 @@ def embed(req: dict[str, Any], language: str = "ja", auth_mode: str = "off") -> 
         "expired": ("⏰ SSHログイン承認がタイムアウトしました", "⏰ SSH Approval Timed Out"),
     }
     descriptions = {
-        "pending": ("**承認待ち** — SSHの一次認証に成功した接続があります", "**Pending** — SSH primary authentication succeeded"),
+        "pending": ("次の接続に心当たりがある場合のみ承認してください。", "Approve only if you recognize this connection."),
         "approved": ("SSH接続に必要な追加承認が完了しました。", "Additional SSH approval is complete."),
         "denied": ("**拒否済み** — このログインは許可されません", "**Denied** — This login was rejected"),
         "expired": ("**期限切れ** — 必要な承認が期限内に揃いませんでした。", "**Expired** — Required approvals were not completed in time"),
     }
-    if status == "pending" and req.get("actor_id"):
-        descriptions["pending"] = (
-            ("iPhone承認済み。Discordで承認または拒否してください。", "iPhone approved. Approve or deny here.")
-            if str(req["actor_id"]).startswith("mobile:") else
-            ("Discord承認済み。iPhoneでの承認を待っています。", "Discord approved. Waiting for iPhone.")
-        )
     title_ja, title_en = titles.get(status, ("🛡️ SSHログイン確認", "🛡️ SSH Login"))
     desc_ja, desc_en = descriptions.get(status, ("状態不明", "Unknown status"))
     user = safe_value(req.get("user"))
@@ -120,12 +114,15 @@ def embed(req: dict[str, Any], language: str = "ja", auth_mode: str = "off") -> 
     title = translate(language, title_ja, title_en)
     text = translate(language, desc_ja, desc_en)
     if test:
-        result = {"pending": ("承認待ち", "Pending"), "approved": ("承認済み", "Approved"),
-                  "denied": ("拒否済み", "Denied"), "expired": ("期限切れ", "Expired")}
-        title = translate(language, "SSH承認テスト", "SSH approval test") + " · " + translate(
-            language, *result.get(status, ("不明", "Unknown")))
-        if not (status == "pending" and actor):
-            text = translate(language, "テスト用の承認要求です。", "This is an approval test.")
+        test_titles = {
+            "pending": ("🔐 SSH承認テストのリクエスト", "🔐 SSH Approval Test"),
+            "approved": ("✅ SSH承認テストに成功しました", "✅ SSH Approval Test Passed"),
+            "denied": ("⛔ SSH承認テストを拒否しました", "⛔ SSH Approval Test Denied"),
+            "expired": ("⏰ SSH承認テストの期限が切れました", "⏰ SSH Approval Test Expired"),
+        }
+        title = translate(language, *test_titles.get(status, ("SSH承認テスト", "SSH Approval Test")))
+        text = translate(language, "テスト用の要求です。SSH接続は開始されません。",
+                         "Test request only. No SSH connection will be opened.")
     lines = []
     if status in ("approved", "denied"):
         lines = [decision_text(str(req.get("first_approver") or ""), True, language),
@@ -137,11 +134,13 @@ def embed(req: dict[str, Any], language: str = "ja", auth_mode: str = "off") -> 
                         if actor.startswith("mobile:") else
                         translate(language, "アプリでの承認待ちです。", "Waiting for app approval."))
     description = "\n".join(filter(None, lines)) or text
-    e = discord.Embed(title=title, description=description + "\n\n" +
-                      translate(language, f"ログイン先ユーザー **{user}**", f"Target user **{user}**"),
-                      color=colors.get(status, 0x778899))
-    e.add_field(name=translate(language, "🖥️ 接続先サーバー", "🖥️ Server"), value=hostname, inline=True)
-    if not test:
+    e = discord.Embed(title=title, description=description, color=colors.get(status, 0x778899))
+    if test:
+        e.add_field(name=translate(language, "🖥️ 接続先サーバー", "🖥️ Server"), value=hostname, inline=True)
+        e.add_field(name=translate(language, "👤 テスト対象ユーザー", "👤 Test account"), value=user, inline=True)
+    else:
+        e.add_field(name=translate(language, "🖥️ 接続先", "🖥️ Destination"),
+                    value=f"**{user}**@{hostname}", inline=True)
         e.add_field(name=translate(language, "🌐 接続元IP / ホスト", "🌐 Source IP / Host"), value=remote, inline=True)
     # Off by default, including on existing installations without the env setting.
     # This only changes presentation, never SSH approval decisions.
@@ -175,7 +174,7 @@ def embed(req: dict[str, Any], language: str = "ja", auth_mode: str = "off") -> 
     if status == "pending" and expires > 0:
         e.add_field(name=translate(language, "⏳ 承認期限", "⏳ Approval deadline"),
                     value=f"<t:{expires}:R> (<t:{expires}:T>)", inline=False)
-    e.add_field(name=translate(language, "要求ID", "Request ID"),
+    e.add_field(name=translate(language, "🔎 要求ID", "🔎 Request ID"),
                 value=f"\u0060{safe_value(req.get('request_id'))}\u0060", inline=False)
     e.set_footer(text=translate(language, 
         "DisnanaSASPAM • 未承認ならアクセス拒否" if status == "pending" else "DisnanaSASPAM • 処理済み",
@@ -274,7 +273,10 @@ class RequestView(discord.ui.View):
                     if updated.get("status") != "pending":
                         for item in self.children:
                             item.disabled = True
-                    await interaction.message.edit(embed=embed(updated, self.language, getattr(interaction.client, "auth_mode", "off")), view=self)
+                    await interaction.message.edit(
+                        embed=embed(updated, self.language, getattr(interaction.client, "auth_mode", "off")),
+                        view=self if updated.get("status") == "pending" else None,
+                    )
                 else:
                     LOG.warning("Unable to load finalized state for request %s", self.request_id)
             except (OSError, ValueError, RuntimeError, discord.DiscordException) as exc:
@@ -352,7 +354,7 @@ class SaspamBot(discord.Client):
                         if row["status"] == "pending":
                             continue
                         message = await ch.fetch_message(message_id)
-                        await message.edit(embed=embed(row, self.language, self.auth_mode), view=RequestView(req_id, self.guild_id, self.channel_id, self.allowed_roles, done=True, language=self.language))
+                        await message.edit(embed=embed(row, self.language, self.auth_mode), view=None)
                     self.partial.discard(req_id)
                     del self.messages[req_id]
                     save_state(self.messages)

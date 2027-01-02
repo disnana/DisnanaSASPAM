@@ -30,6 +30,20 @@ class DiscordViewTests(unittest.TestCase):
         self.assertIn("テスト", card.title)
         self.assertNotIn("ログインを許可", str(card.to_dict()))
 
+    def test_test_card_distinguishes_target_and_operator(self):
+        req = dict(user="ubuntu", server_name="oracle-cloud-sub", remote_host="SASPAM-CLI-TEST",
+                   actor_id=str(GUILD), request_id="e71515b6-616f-43e6-8390-18972519c1c2")
+        for status, icon in (("approved","✅"), ("denied","⛔"), ("expired","⏰"), ("pending","🔐")):
+            for lang in ("ja", "en"):
+                card = embed(dict(req, status=status), lang)
+                self.assertTrue(card.title.startswith(icon))
+                self.assertNotIn("SASPAM-CLI-TEST", str(card.to_dict()))
+                self.assertEqual([f.value for f in card.fields[:2]], ["oracle-cloud-sub", "ubuntu"])
+                self.assertTrue(all(f.inline for f in card.fields[:2]))
+                self.assertIn(req["request_id"], card.fields[-1].value)
+                if status in ("approved","denied"):
+                    self.assertIn(f"<@{GUILD}>", card.description)
+
     def test_persistent_request_buttons(self):
         view = RequestView("00000000-0000-0000-0000-000000000001", GUILD, CHANNEL, ROLES)
         self.assertTrue(view.is_persistent())
@@ -133,7 +147,10 @@ class DiscordViewTests(unittest.TestCase):
         }
         pending = embed(req)
         self.assertIn("SSHログイン承認リクエスト", pending.title)
-        self.assertIn("\n\n", pending.description)
+        self.assertIn("ubuntu", pending.fields[0].value)
+        self.assertIn("example-host", pending.fields[0].value)
+        self.assertEqual("192.0.2.1", pending.fields[1].value)
+        self.assertTrue(all(f.inline for f in pending.fields[:2]))
         self.assertTrue(any("接続先" in field.name for field in pending.fields))
         self.assertTrue(any("承認期限" in field.name for field in pending.fields))
         for status, keyword in (("approved", "承認"), ("denied", "拒否"), ("expired", "タイムアウト")):
