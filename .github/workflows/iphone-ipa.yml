@@ -1,7 +1,7 @@
 name: iPhone IPA
 on:
   push:
-    branches: [build/approval-native]
+    branches: [build/approval-native, fix/ios-foreground-toggle]
     paths: ['ios/**', '.github/workflows/iphone-ipa.yml']
   workflow_dispatch:
 permissions:
