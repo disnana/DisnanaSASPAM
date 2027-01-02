@@ -186,11 +186,11 @@ private struct Home: View {
                         LabeledContent("接続",value:"Tailscale · TLS 1.3")
                     }
                     Section {
-                        Picker("承認要求の確認",selection:$polling) {
-                            Text("開いたとき＋使用中は10秒ごと").tag(true)
-                            Text("手動").tag(false)
-                        }.pickerStyle(.inline)
-                    } footer: { Text("手動のときは右上の更新ボタンか、一覧を下に引いて確認できます。バックグラウンド通知はサーバー側の sudo saspam で Bark または ntfy を設定してください。") }
+                        Toggle("使用中に自動確認", isOn:$polling)
+                    } footer: {
+                        Text("オンにすると、アプリを開いたときに確認し、使用中は10秒ごとに更新します。自動確認がオフでも、右上の更新ボタンや下へのスワイプで確認できます。")
+                        Text("バックグラウンド通知はサーバーの sudo saspam で Bark または ntfy を設定してください。")
+                    }
                     Section { LabeledContent("SSH承認",value:"0.6.1") } footer: {
                         Text("履歴はこのiPhoneに最新100件まで保存します。Face IDの登録を変更した場合は端末の再登録が必要です。")
                     }
