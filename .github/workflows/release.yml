@@ -2,9 +2,9 @@ name: Release
 
 on:
   push:
-    branches: [main, "release/1.1.0-beta.7"]
+    branches: [main, "release/1.1.0-beta.8"]
     tags: ['v*']
-    paths: [VERSION, "release/beta-7.md"]
+    paths: [VERSION, "release/beta-8.md"]
   pull_request:
   workflow_dispatch:
 
@@ -99,18 +99,11 @@ jobs:
 
   iphone:
     runs-on: ubuntu-24.04
-    permissions:
-      actions: read
-      contents: read
     steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: iphone-unsigned-ipa
-          path: dist
-          run-id: 53274152448
-          github-token: ${{ github.token }}
-      - name: Verify SSH Approval 0.6.2 build 10
+      - name: Reuse verified SSH Approval 0.6.2 build 10
         run: |
+          mkdir -p dist
+          curl --proto '=https' --tlsv1.2 -fsSL --retry 3 -o dist/DisnanaApproval.ipa https://github.com/disnana/DisnanaSASPAM/releases/download/v1.1.0-beta.7/DisnanaApproval.ipa
           echo 'de0849cfe68b9e274eef8fa22e735dd919dbf070c9b6d8c923def8bc4bbabf13  dist/DisnanaApproval.ipa' | sha256sum -c -
       - uses: actions/upload-artifact@v4
         with:
@@ -145,7 +138,7 @@ jobs:
             exit 0
           fi
           if [[ "$GITHUB_REF_TYPE" == "branch" ]]; then
-            [[ "$GITHUB_REF_NAME" == "main" || ( "$GITHUB_REF_NAME" == "release/1.1.0-beta.7" && "$TAG" == "v1.1.0-beta.7" ) ]] || exit 1
+            [[ "$GITHUB_REF_NAME" == "main" || ( "$GITHUB_REF_NAME" == "release/1.1.0-beta.8" && "$TAG" == "v1.1.0-beta.8" ) ]] || exit 1
             if [[ "$TAG" != *-* ]]; then
               # Stable tags require explicit, version-specific approval in-tree.
               [[ "$TAG" == "v1.0.0" ]] && grep -Fxq "$TAG" release/stable-approved || {
@@ -180,7 +173,7 @@ jobs:
             integrations/mobile/{gateway.py,verifier.py,requirements.txt} \
             systemd/saspam-mobile-{gateway,verifier}.service docs/iphone.md
           sha256sum DisnanaApproval.ipa saspam-*.tar.gz "$AUDIT_ASSET" "$MOBILE_ASSET" > SHA256SUMS
-          args=(--title "DisnanaSASPAM $TAG" --notes-file ../release/beta-7.md)
+          args=(--title "DisnanaSASPAM $TAG" --notes-file ../release/beta-8.md)
           if [[ "$TAG" == *-* ]]; then args+=(--prerelease --latest=false); fi
           gh release create "$TAG" "${args[@]}" SHA256SUMS DisnanaApproval.ipa saspam-*.tar.gz "$AUDIT_ASSET" "$MOBILE_ASSET"
 
@@ -226,13 +219,15 @@ jobs:
           sudo runuser -u saspam-bot -- /opt/saspam/venv/bin/python -c 'import discord; print(discord.__version__)'
           ! grep -q pam_saspam.so /etc/pam.d/sshd
           if [[ "${{ matrix.runner }}" == "ubuntu-24.04" && "${{ matrix.arch }}" == "amd64" ]]; then
-            # Both previous clients must see this release as an installable asset.
-            for n in 5 6; do
+            # All three previous clients must see this release as an installable asset.
+            for n in 5 6 7; do
               prev=v1.1.0-beta.$n
               if [[ $n == 5 ]]; then
                 pin=96713e5b419b95b5c57eded9edaf8a1ca9d2dae2ff6859284634321b9161edbf
-              else
+              elif [[ $n == 6 ]]; then
                 pin=e2bd5cb87349a188affc57c0a5ae706cb3dfb5e435bc56c11beb1b444a14ef2e
+              else
+                pin=e142bfcdd1ea5834ae62b2becd776c220a4d0c14b351e003b4a0a453b2e5dcf1
               fi
               curl --proto '=https' --tlsv1.2 -fsSL --retry 3 -o previous.tar.gz "https://github.com/disnana/DisnanaSASPAM/releases/download/$prev/saspam-$prev-linux-amd64.tar.gz"
               echo "$pin  previous.tar.gz" | sha256sum -c -
