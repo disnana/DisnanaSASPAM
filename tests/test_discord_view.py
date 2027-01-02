@@ -11,6 +11,25 @@ ROLES = frozenset({333333333333333333, 444444444444444444})
 
 
 class DiscordViewTests(unittest.TestCase):
+    def test_app_decision_labels(self):
+        device = "745356a8-3832-4e52-857b-a81f1f3a16be"
+        mobile = "mobile:alice:" + device
+        for status, verb in (("approved", "承認"), ("denied", "拒否")):
+            card = embed(dict(status=status, actor_id=mobile))
+            self.assertIn(f"「alice」がアプリで{verb}しました", card.description)
+            self.assertNotIn(device, str(card.to_dict()))
+            self.assertNotIn("PAM", card.description)
+        card = embed(dict(status="approved", actor_id=mobile+"+bob:"+device))
+        self.assertIn("「alice」と「bob」", card.description)
+        card = embed(dict(status="denied", first_approver=mobile, actor_id=str(GUILD)))
+        self.assertIn("「alice」がアプリで承認", card.description)
+        self.assertIn(f"<@{GUILD}> がDiscordで拒否", card.description)
+        card = embed(dict(status="approved", actor_id="mobile:@everyone:"+device))
+        self.assertNotIn("@everyone", str(card.to_dict()))
+        card = embed(dict(status="approved", actor_id=mobile, remote_host="SASPAM-CLI-TEST"))
+        self.assertIn("テスト", card.title)
+        self.assertNotIn("ログインを許可", str(card.to_dict()))
+
     def test_persistent_request_buttons(self):
         view = RequestView("00000000-0000-0000-0000-000000000001", GUILD, CHANNEL, ROLES)
         self.assertTrue(view.is_persistent())

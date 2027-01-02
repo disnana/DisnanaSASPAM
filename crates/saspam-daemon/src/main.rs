@@ -116,7 +116,7 @@ impl State {
         let request = PendingRequest {
             request_id: uuid::Uuid::new_v4().to_string(), user, service, remote_host, auth_methods,
             server_name: self.config.general.server_name.clone(), created_unix: now,
-            expires_unix: now + self.config.general.timeout_seconds, status: Status::Pending, actor_id: None,
+            expires_unix: now + self.config.general.timeout_seconds, status: Status::Pending, actor_id: None, first_approver: None,
         };
         log_event("created", &request);
         guard.insert(request.request_id.clone(), Entry { first: None, request: request.clone(), tx });
@@ -166,7 +166,7 @@ impl State {
         }
         let status = match decision { Decision::Approve => Status::Approved, Decision::Deny => Status::Denied };
         entry.request.status = status.clone();
-        entry.request.actor_id = Some(actor.to_string());
+        entry.request.first_approver = entry.request.actor_id.replace(actor.to_string());
         entry.tx.send_replace(status.clone());
         log_event("decided", &entry.request);
         Ok(status)
@@ -322,10 +322,14 @@ async fn send_push(
     msg: &str,
     request_id: Option<&str>,
 ) -> Result<(), String> {
+    let link = || request_id.map(|id| format!("disnana-saspam://request/{id}"))
+        .unwrap_or_else(|| "disnana-saspam://inbox".to_owned());
     let response = match provider {
         "ntfy" if config.ntfy.enabled => {
             let url = format!("{}/{}", config.ntfy.server.trim_end_matches('/'), config.ntfy.topic);
-            http.post(url).header("Title", title).header("Priority", "high")
+            let mut post = http.post(url).header("Title", title).header("Priority", "high");
+            if config.mobile.required { post = post.header("Click", link()); }
+            post
                 .body(msg.to_owned()).send().await.map_err(|_| "ntfy request failed".to_string())?
         }
         "bark" if config.bark.enabled => {
@@ -337,10 +341,7 @@ async fn send_push(
                     "body": msg, "group": "SASPAM", "level": "timeSensitive",
                 });
                 if config.mobile.required {
-                    // Only the daemon-generated, non-authorizing request UUID goes to Bark.
-                    let link = request_id.map(|id| format!("disnana-saspam://request/{id}"))
-                        .unwrap_or_else(|| "disnana-saspam://inbox".to_owned());
-                    body["url"] = serde_json::json!(link);
+                    body["url"] = serde_json::json!(link());
                 }
                 let request = http.post(&url).json(&body);
                 sends.spawn(async move {
@@ -400,7 +401,7 @@ async fn notify(state: &State, r: &PendingRequest) {
              r.user, r.server_name, r.remote_host, conf.general.timeout_seconds, r.request_id))
     };
     if conf.ntfy.enabled {
-        if let Err(e) = send_push(&state.http, conf, "ntfy", &title, &msg, None).await {
+        if let Err(e) = send_push(&state.http, conf, "ntfy", &title, &msg, Some(&r.request_id)).await {
             eprintln!("saspam notification ntfy error: {e}");
         }
     }
@@ -625,6 +626,9 @@ allowed_role_ids = ["333333333333333333"]
                         assert_eq!(s.mobile_pending().await.len(), usize::from(first != Channel::Phone));
                         let decision = if deny { Decision::Deny } else { Decision::Approve };
                         s.vote(id, decision, "b", other).await.unwrap();
+                        let row = s.get(id).await.unwrap();
+                        assert_eq!(row.first_approver.as_deref(), Some("a"));
+                        assert_eq!(row.actor_id.as_deref(), Some("b"));
                     }
                     assert_eq!(*rx.borrow(), if deny && mode == "both" { Status::Denied } else { Status::Approved });
                     assert!(s.vote(id, Decision::Approve, "c", other).await.is_err());

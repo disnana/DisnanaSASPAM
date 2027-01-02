@@ -288,6 +288,33 @@ pub fn pause_result(language: &str) -> Result<(), String> {
     Ok(())
 }
 
+fn replacement(running: &std::fs::Metadata, installed: &std::fs::Metadata, owner: u32) -> Result<bool, String> {
+    use std::os::unix::fs::MetadataExt;
+    if (running.dev(), running.ino()) == (installed.dev(), installed.ino()) {
+        return Ok(false);
+    }
+    if !installed.is_file() || installed.uid() != owner || installed.mode() & 0o022 != 0
+        || installed.mode() & 0o100 == 0 {
+        return Err("更新先の所有者・権限を確認してください / Unsafe CLI replacement".into());
+    }
+    Ok(true)
+}
+
+fn reload_menu() -> Result<(), String> {
+    use std::{fs, os::unix::process::CommandExt, process::Command};
+    const CLI: &str = "/usr/local/bin/saspam";
+    let path = std::env::current_exe().map_err(|e| e.to_string())?;
+    if path != std::path::Path::new(CLI) && path != std::path::Path::new("/usr/local/bin/saspam (deleted)") {
+        return Ok(());
+    }
+    let running = fs::metadata("/proc/self/exe").map_err(|e| e.to_string())?;
+    let installed = fs::symlink_metadata(CLI).map_err(|e| e.to_string())?;
+    if replacement(&running, &installed, 0)? {
+        return Err(format!("Menu reload failed: {}", Command::new(CLI).arg("menu").exec()));
+    }
+    Ok(())
+}
+
 pub fn main_menu() -> Result<(), String> {
     let mut selected = 0;
     loop {
@@ -327,6 +354,9 @@ pub fn main_menu() -> Result<(), String> {
         if let Err(err)=result {
             eprintln!("\n\x1b[31m[ERROR]\x1b[0m {err}");
         }
+        if choice == 8 {
+            reload_menu()?;
+        }
         if choice!=0 && choice!=9 { pause_result(&language)?; }
     }
 }
@@ -334,6 +364,16 @@ pub fn main_menu() -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn detects_changed_cli_and_rejects_symlinks() {
+        let running = std::fs::metadata("/proc/self/exe").unwrap();
+        assert!(!replacement(&running, &running, 0).unwrap());
+        use std::os::unix::fs::MetadataExt;
+        let other = std::fs::metadata("/bin/sh").unwrap();
+        assert!(replacement(&running, &other, other.uid()).unwrap());
+        assert!(replacement(&running, &other, other.uid() ^ 1).is_err());
+        assert!(replacement(&running, &std::fs::symlink_metadata("/proc/self/exe").unwrap(), 0).is_err());
+    }
     #[test]
     fn language_fallback_is_japanese() {
         assert_eq!(t("ja", "確認", "Check"), "確認");

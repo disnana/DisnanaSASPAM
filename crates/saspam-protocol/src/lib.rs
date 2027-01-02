@@ -51,6 +51,8 @@ pub struct PendingRequest {
     pub expires_unix: u64,
     pub status: Status,
     pub actor_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub first_approver: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]

@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 import os
 import socket
 from pathlib import Path
@@ -72,21 +73,36 @@ def translate(language: str, japanese: str, english: str) -> str:
     return english if language == "en" else japanese
 
 
+def decision_text(actor, approved, language):
+    verb, en = ("承認", "approved") if approved else ("拒否", "denied")
+    if re.fullmatch(r"[0-9]{15,22}", actor):
+        return translate(language, f"<@{actor}> がDiscordで{verb}しました", f"<@{actor}> {en} in Discord.")
+    if not actor.startswith("mobile:"):
+        return ""
+    parts = actor[7:].split("+")
+    if not 1 <= len(parts) <= 2 or not all(re.fullmatch(
+            r"[A-Za-z0-9_.-]{1,40}:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", part) for part in parts):
+        return ""
+    names = [safe_value(part.split(":")[0]) for part in parts]
+    labels = "と".join(f"「{name}」" for name in names)
+    return translate(language, f"{labels}がアプリで{verb}しました", f"{' and '.join(names)} {en} in the app.")
+
+
 def embed(req: dict[str, Any], language: str = "ja", auth_mode: str = "off") -> discord.Embed:
     """Compact Japanese/English status card without leaking token or key data."""
     status = req.get("status", "pending")
     colors = {"pending": 0xE3A008, "approved": 0x2ECC71, "denied": 0xE74C3C, "expired": 0x778899}
     titles = {
         "pending": ("🔐 SSHログイン承認リクエスト", "🔐 SSH Login Approval"),
-        "approved": ("✅ SSHログインを承認しました", "✅ SSH Login Approved"),
+        "approved": ("✅ SSH接続の承認が完了しました", "✅ SSH Approval Complete"),
         "denied": ("⛔ SSHログインを拒否しました", "⛔ SSH Login Denied"),
         "expired": ("⏰ SSHログイン承認がタイムアウトしました", "⏰ SSH Approval Timed Out"),
     }
     descriptions = {
         "pending": ("**承認待ち** — SSHの一次認証に成功した接続があります", "**Pending** — SSH primary authentication succeeded"),
-        "approved": ("**承認済み** — PAMがこのログインを許可しました", "**Approved** — PAM approved this login"),
+        "approved": ("SSH接続に必要な追加承認が完了しました。", "Additional SSH approval is complete."),
         "denied": ("**拒否済み** — このログインは許可されません", "**Denied** — This login was rejected"),
-        "expired": ("**期限切れ** — 承認されなかったためログインを拒否しました", "**Expired** — No approval was received"),
+        "expired": ("**期限切れ** — 必要な承認が期限内に揃いませんでした。", "**Expired** — Required approvals were not completed in time"),
     }
     if status == "pending" and req.get("actor_id"):
         descriptions["pending"] = (
@@ -99,24 +115,37 @@ def embed(req: dict[str, Any], language: str = "ja", auth_mode: str = "off") -> 
     user = safe_value(req.get("user"))
     remote = safe_value(req.get("remote_host"))
     hostname = safe_value(req.get("server_name"))
-    e = discord.Embed(
-        title=translate(language, title_ja, title_en),
-        description=translate(language, desc_ja, desc_en) + "\n\n" +
-                    translate(language, f"ユーザー **{user}** が **{remote}** からログインを試みています",
-                              f"User **{user}** requested access from **{remote}**"),
-        color=colors.get(status, 0x778899),
-    )
     actor = str(req.get("actor_id") or "")
-    if status in ("approved", "denied") and actor.isascii() and actor.isdecimal() and 15 <= len(actor) <= 22:
-        verb = translate(language, "承認" if status == "approved" else "拒否",
-                         "Approved" if status == "approved" else "Denied")
-        e.add_field(name=translate(language, "操作した人", "Decision by"),
-                    value=f"<@{actor}> — {verb}", inline=False)
+    test = req.get("remote_host") == "SASPAM-CLI-TEST"
+    title = translate(language, title_ja, title_en)
+    text = translate(language, desc_ja, desc_en)
+    if test:
+        result = {"pending": ("承認待ち", "Pending"), "approved": ("承認済み", "Approved"),
+                  "denied": ("拒否済み", "Denied"), "expired": ("期限切れ", "Expired")}
+        title = translate(language, "SSH承認テスト", "SSH approval test") + " · " + translate(
+            language, *result.get(status, ("不明", "Unknown")))
+        if not (status == "pending" and actor):
+            text = translate(language, "テスト用の承認要求です。", "This is an approval test.")
+    lines = []
+    if status in ("approved", "denied"):
+        lines = [decision_text(str(req.get("first_approver") or ""), True, language),
+                 decision_text(actor, status == "approved", language)]
+    elif actor and status in ("pending", "expired"):
+        lines = [decision_text(actor, True, language), text]
+        if status == "pending" and lines[0]:
+            lines[1] = (translate(language, "Discordでの承認待ちです。", "Waiting for Discord approval.")
+                        if actor.startswith("mobile:") else
+                        translate(language, "アプリでの承認待ちです。", "Waiting for app approval."))
+    description = "\n".join(filter(None, lines)) or text
+    e = discord.Embed(title=title, description=description + "\n\n" +
+                      translate(language, f"ログイン先ユーザー **{user}**", f"Target user **{user}**"),
+                      color=colors.get(status, 0x778899))
     e.add_field(name=translate(language, "🖥️ 接続先サーバー", "🖥️ Server"), value=hostname, inline=True)
-    e.add_field(name=translate(language, "🌐 接続元IP / ホスト", "🌐 Source IP / Host"), value=remote, inline=True)
+    if not test:
+        e.add_field(name=translate(language, "🌐 接続元IP / ホスト", "🌐 Source IP / Host"), value=remote, inline=True)
     # Off by default, including on existing installations without the env setting.
     # This only changes presentation, never SSH approval decisions.
-    if auth_mode == "experimental":
+    if not test and auth_mode == "experimental":
         # Show only OpenSSH's verified auth method categories, never raw key data.
         auth_labels = {
             "public_key": ("公開鍵認証", "Public key"),
@@ -146,7 +175,7 @@ def embed(req: dict[str, Any], language: str = "ja", auth_mode: str = "off") -> 
     if status == "pending" and expires > 0:
         e.add_field(name=translate(language, "⏳ 承認期限", "⏳ Approval deadline"),
                     value=f"<t:{expires}:R> (<t:{expires}:T>)", inline=False)
-    e.add_field(name=translate(language, "セッションID", "Session ID"),
+    e.add_field(name=translate(language, "要求ID", "Request ID"),
                 value=f"\u0060{safe_value(req.get('request_id'))}\u0060", inline=False)
     e.set_footer(text=translate(language, 
         "DisnanaSASPAM • 未承認ならアクセス拒否" if status == "pending" else "DisnanaSASPAM • 処理済み",
@@ -266,6 +295,7 @@ class SaspamBot(discord.Client):
         self.auth_mode = auth_mode
         self.mention_text, self.notification_mentions = notification_mention(mention_mode, allowed_roles)
         self.messages: dict[str, int] = load_state()
+        self.partial = set()
         self.poller: asyncio.Task | None = None
 
     async def setup_hook(self) -> None:
@@ -305,6 +335,14 @@ class SaspamBot(discord.Client):
                         )
                         self.messages[req_id] = message.id
                         save_state(self.messages)
+                    if req.get("actor_id") and req_id not in self.partial:
+                        message = await ch.fetch_message(self.messages[req_id])
+                        latest = await request({"action": "get", "request_id": req_id})
+                        if latest.get("ok") and latest.get("requests"):
+                            current = latest["requests"][0]
+                            if current["status"] == "pending":
+                                await message.edit(embed=embed(current, self.language, self.auth_mode))
+                            self.partial.add(req_id)
                 for req_id, message_id in list(self.messages.items()):
                     if req_id in pending:
                         continue
@@ -315,6 +353,7 @@ class SaspamBot(discord.Client):
                             continue
                         message = await ch.fetch_message(message_id)
                         await message.edit(embed=embed(row, self.language, self.auth_mode), view=RequestView(req_id, self.guild_id, self.channel_id, self.allowed_roles, done=True, language=self.language))
+                    self.partial.discard(req_id)
                     del self.messages[req_id]
                     save_state(self.messages)
             except asyncio.CancelledError:
