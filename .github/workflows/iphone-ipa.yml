@@ -16,7 +16,7 @@ jobs:
         with:
           persist-credentials: false
       - run: |
-          swiftc ios/DisnanaApproval/ApprovalLink.swift ios/ApprovalLinkTests.swift -o "$RUNNER_TEMP/check-links"
+          swiftc ios/DisnanaApproval/ApprovalLink.swift ios/DisnanaApproval/DecisionGate.swift ios/ApprovalLinkTests.swift -o "$RUNNER_TEMP/check-links"
           "$RUNNER_TEMP/check-links"
           set -o pipefail
           bash ios/build-unsigned-ipa.sh 2>&1 | tee "$RUNNER_TEMP/build.log" || {
@@ -43,7 +43,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           sha256sum -c DisnanaApproval.ipa.sha256
-          gh release create "native-test-$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft --prerelease --latest=false --title "SSH承認 0.5 実機テスト" --notes "新しいサーバー版が必要です。" DisnanaApproval.ipa*
+          gh release create "native-test-$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft --prerelease --latest=false --title "SSH承認 0.6 実機テスト" --notes "beta.5 対応。Face ID 後の復帰待ちを修正。" DisnanaApproval.ipa*
   simulator:
     runs-on: macos-26
     timeout-minutes: 15

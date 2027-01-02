@@ -31,6 +31,8 @@ private struct Event: Identifiable, Codable {
     @Published var path = [Item]()
     @Published var tab = 0
     @Published var pairing = false
+    var sceneActive = false
+    var backgroundGeneration = 0
     private var revision = 0
     private var target: ApprovalLink?
     private let file = URL.applicationSupportDirectory.appending(path:"ssh-events.json")
@@ -109,7 +111,14 @@ private struct Event: Identifiable, Codable {
         revision += 1
         defer { busy = false }
         do {
-            let status = try await item.pair.decide(item.request,allow:allow)
+            let generation = backgroundGeneration
+            let status = try await item.pair.decide(item.request,allow:allow) { elapsed in
+                DecisionGate.check(remaining:item.request.deadline.timeIntervalSinceNow,
+                    interrupted:self.backgroundGeneration != generation || UIApplication.shared.applicationState == .background,
+                    current:self.tab == 0 && self.path.last == item && self.items.contains(item) && !self.pairing,
+                    active:self.sceneActive && UIApplication.shared.applicationState == .active,
+                    elapsed:elapsed)
+            }
             let event = Event(id:UUID(),date:Date(),host:item.request.user+"@"+item.request.serverName,result:status)
             record(event)
             receipt = event
@@ -178,7 +187,7 @@ private struct Home: View {
                     Section {
                         Toggle("使用中に自動更新",isOn:$autoSync)
                     } footer: { Text("Barkの通知先と通知内容はサーバー側の sudo saspam で設定します。通知を開くと該当する要求を確認できます。") }
-                    Section { LabeledContent("SSH承認",value:"0.5") } footer: {
+                    Section { LabeledContent("SSH承認",value:"0.6") } footer: {
                         Text("履歴はこのiPhoneに最新100件まで保存します。Face IDの登録を変更した場合は端末の再登録が必要です。")
                     }
                 }.navigationTitle("設定")
@@ -194,6 +203,13 @@ private struct Home: View {
         .disabled(box.busy)
         .sheet(isPresented:$box.pairing,onDismiss:{ Task { await box.refresh() } }) { Pairing(box:box) }
         .onOpenURL { box.open($0) }
+        .onChange(of:phase, initial:true) { _, next in
+            box.sceneActive = next == .active
+            if next == .background { box.backgroundGeneration += 1 }
+        }
+        .onReceive(NotificationCenter.default.publisher(for:UIApplication.didEnterBackgroundNotification)) { _ in
+            box.backgroundGeneration += 1
+        }
         .task(id:phase) {
             guard phase == .active else { return }
             await box.refresh()
