@@ -28,7 +28,7 @@
 		</dict>
 	</array>
 	<key>CFBundleVersion</key>
-	<string>7</string>
+	<string>8</string>
 	<key>NSCameraUsageDescription</key>
 	<string>サーバー登録用の招待QRコードを読み取ります。</string>
 	<key>NSFaceIDUsageDescription</key>

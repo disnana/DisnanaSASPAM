@@ -35,6 +35,7 @@ private struct Event: Identifiable, Codable {
     var backgroundGeneration = 0
     private var revision = 0
     private var target: ApprovalLink?
+    var hasTarget: Bool { target != nil }
     private let file = URL.applicationSupportDirectory.appending(path:"ssh-events.json")
 
     init() {
@@ -62,11 +63,11 @@ private struct Event: Identifiable, Codable {
         pairing = false
         tab = 0
         path = []
-        Task { await refresh() }
+        if sceneActive { Task { await refresh() } }
     }
 
     func refresh() async {
-        guard !busy, !syncing else { return }
+        guard sceneActive, !busy, !syncing, !Task.isCancelled else { return }
         syncing = true
         defer { syncing = false }
         let gen = revision
@@ -84,7 +85,7 @@ private struct Event: Identifiable, Codable {
                 rows += requests.map { Item(pair:pair,request:$0) }
             }
         }
-        guard gen == revision, !busy else { return }
+        guard gen == revision, !busy, sceneActive else { return }
         items = rows.sorted { $0.request.deadline < $1.request.deadline }
         failures = errors
         last = Date()
@@ -136,6 +137,7 @@ private struct Home: View {
     @StateObject private var box = Inbox()
     @Environment(\.scenePhase) private var phase
     @State private var clear = false
+    @AppStorage("foregroundPolling") private var polling = false
     var body: some View {
         TabView(selection:$box.tab) {
             NavigationStack(path:$box.path) {
@@ -184,8 +186,11 @@ private struct Home: View {
                         LabeledContent("接続",value:"Tailscale · TLS 1.3")
                     }
                     Section {
-                        LabeledContent("承認要求の取得",value:"手動・通知から")
-                    } footer: { Text("Barkの通知先と通知内容はサーバー側の sudo saspam で設定します。通知を開くと該当する要求を確認できます。") }
+                        Picker("承認要求の確認",selection:$polling) {
+                            Text("手動").tag(false)
+                            Text("使用中は10秒ごと").tag(true)
+                        }
+                    } footer: { Text("定期確認はアプリを開いたときと使用中のみ行います。バックグラウンド通知はサーバー側の sudo saspam で Bark または ntfy を設定してください。") }
                     Section { LabeledContent("SSH承認",value:"0.6.1") } footer: {
                         Text("履歴はこのiPhoneに最新100件まで保存します。Face IDの登録を変更した場合は端末の再登録が必要です。")
                     }
@@ -208,6 +213,16 @@ private struct Home: View {
         }
         .onReceive(NotificationCenter.default.publisher(for:UIApplication.didEnterBackgroundNotification)) { _ in
             box.backgroundGeneration += 1
+        }
+        .task(id:phase == .active ? (polling ? 2 : 1) : 0) {
+            guard phase == .active else { return }
+            box.sceneActive = true
+            if box.hasTarget || (polling && !box.pairing) { await box.refresh() }
+            while polling && !Task.isCancelled {
+                do { try await Task.sleep(for:.seconds(10)) } catch { return }
+                guard box.sceneActive else { return }
+                if !box.pairing { await box.refresh() }
+            }
         }
         .alert("SSH承認",isPresented:Binding(get:{box.error != nil},set:{ if !$0 {box.error=nil} })) {
             Button("閉じる") { box.error = nil }
