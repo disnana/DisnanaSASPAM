@@ -98,22 +98,12 @@ def embed(req: dict[str, Any], language: str = "ja", auth_mode: str = "off") -> 
         "denied": ("⛔ SSHログインを拒否しました", "⛔ SSH Login Denied"),
         "expired": ("⏰ SSHログイン承認がタイムアウトしました", "⏰ SSH Approval Timed Out"),
     }
-    states = {
-        "pending": ("承認待ち", "Pending"),
-        "approved": ("承認済み", "Approved"),
-        "denied": ("拒否済み", "Denied"),
-        "expired": ("期限切れ", "Expired"),
+    descriptions = {
+        "pending": ("**承認待ち** — SSHの一次認証に成功した接続があります", "**Pending** — SSH primary authentication succeeded"),
+        "approved": ("**承認済み** — 必要な承認が揃いました", "**Approved** — All required approvals received"),
+        "denied": ("**拒否済み** — このログインは許可されません", "**Denied** — This login was rejected"),
+        "expired": ("**期限切れ** — 承認されなかったためログインを拒否しました", "**Expired** — No approval was received"),
     }
-    fallback = {
-        "pending": ("接続内容を確認してください", "Review the connection details"),
-        "approved": ("必要な承認が揃いました", "All required approvals received"),
-        "denied": ("要求が拒否されました", "Request denied"),
-        "expired": ("必要な承認が期限内に揃いませんでした", "Required approvals were not completed in time"),
-    }
-    user = safe_value(req.get("user"))
-    remote = safe_value(req.get("remote_host"))
-    hostname = safe_value(req.get("server_name"))
-    actor = str(req.get("actor_id") or "")
     test = req.get("remote_host") == "SASPAM-CLI-TEST"
     if test:
         titles = {
@@ -122,35 +112,50 @@ def embed(req: dict[str, Any], language: str = "ja", auth_mode: str = "off") -> 
             "denied": ("⛔ SSH承認テストを拒否しました", "⛔ SSH Approval Test Denied"),
             "expired": ("⏰ SSH承認テストの期限が切れました", "⏰ SSH Approval Test Expired"),
         }
-    title = translate(language, *titles.get(status, ("🛡️ SSHログイン確認", "🛡️ SSH Login")))
-    state = translate(language, *states.get(status, ("状態不明", "Unknown")))
-    detail = translate(language, *fallback.get(status, ("状態を確認してください", "Check request status")))
-    previous = ""
-    if status in ("approved", "denied"):
-        previous = decision_text(str(req.get("first_approver") or ""), True, language)
-        detail = decision_text(actor, status == "approved", language) or detail
-    elif status in ("pending", "expired") and actor:
-        previous = decision_text(actor, True, language)
-        if previous and status == "pending":
-            detail = (translate(language, "Discordで承認または拒否してください", "Approve or deny in Discord")
-                      if actor.startswith("mobile:") else
-                      translate(language, "アプリでの承認を待っています", "Waiting for app approval"))
-
-    # Preserve the original two-paragraph layout. Discord sizes the card to its content.
-    summary = f"**{state}** — {detail}"
-    if previous:
-        summary += "\n" + translate(language, "先に ", "Earlier — ") + previous
+        descriptions["pending"] = ("**承認待ち** — SSH接続は開始されません", "**Pending** — No SSH connection will be opened")
+        descriptions["denied"] = ("**拒否済み** — テスト要求を拒否しました", "**Denied** — Test request denied")
+    descriptions["expired"] = ("**期限切れ** — 必要な承認が期限内に揃いませんでした", "**Expired** — Required approvals were not completed in time")
+    actor = str(req.get("actor_id") or "")
+    first = str(req.get("first_approver") or "")
+    if status == "pending" and actor:
+        descriptions["pending"] = (
+            ("**承認待ち** — Discordで承認または拒否してください", "**Pending** — Approve or deny in Discord")
+            if actor.startswith("mobile:") else
+            ("**承認待ち** — アプリでの承認を待っています", "**Pending** — Waiting for app approval")
+        )
+    title_ja, title_en = titles.get(status, ("🛡️ SSHログイン確認", "🛡️ SSH Login"))
+    desc_ja, desc_en = descriptions.get(status, ("状態不明", "Unknown status"))
+    user = safe_value(req.get("user"))
+    remote = safe_value(req.get("remote_host"))
+    hostname = safe_value(req.get("server_name"))
+    summary = translate(language, desc_ja, desc_en)
+    if status in ("approved", "denied") and actor.startswith("mobile:"):
+        decision = decision_text(actor, status == "approved", language)
+        if decision:
+            summary = summary.split(" — ", 1)[0] + " — " + decision
+    prior = first if status in ("approved", "denied") else actor if status in ("pending", "expired") else ""
+    prior_text = decision_text(prior, True, language)
+    if prior_text:
+        summary += "\n" + prior_text
     if test:
-        context = translate(language, f"**{remote}** から **{user}** の承認テストを実行しました",
-                            f"**{remote}** requested an approval test for user **{user}**.")
+        context = translate(language, f"ユーザー **{user}** の承認テストを **{remote}** から実行しました",
+                            f"Approval test for user **{user}** from **{remote}**")
     else:
         context = translate(language, f"ユーザー **{user}** が **{remote}** からログインを試みています"
                             if status == "pending" else f"ユーザー **{user}** が **{remote}** からログインを試みました",
-                            f"User **{user}** requested access from **{remote}**.")
-    e = discord.Embed(title=title, description=summary + "\n\n" + context, color=colors.get(status, 0x778899))
+                            f"User **{user}** requested access from **{remote}**")
+    e = discord.Embed(
+        title=translate(language, title_ja, title_en),
+        description=summary + "\n\n" + context,
+        color=colors.get(status, 0x778899),
+    )
+    if status in ("approved", "denied") and actor.isascii() and actor.isdecimal() and 15 <= len(actor) <= 22:
+        verb = translate(language, "承認" if status == "approved" else "拒否",
+                         "Approved" if status == "approved" else "Denied")
+        e.add_field(name=translate(language, "操作した人", "Decision by"),
+                    value=f"<@{actor}> — {verb}", inline=False)
     e.add_field(name=translate(language, "🖥️ 接続先サーバー", "🖥️ Server"), value=hostname, inline=True)
-    source = ("🌐 テスト要求元", "🌐 Test source") if test else ("🌐 接続元IP / ホスト", "🌐 Source IP / Host")
-    e.add_field(name=translate(language, *source), value=remote, inline=True)
+    e.add_field(name=translate(language, "🌐 接続元IP / ホスト", "🌐 Source IP / Host"), value=remote, inline=True)
     # Off by default, including on existing installations without the env setting.
     # This only changes presentation, never SSH approval decisions.
     if not test and auth_mode == "experimental":
@@ -183,7 +188,7 @@ def embed(req: dict[str, Any], language: str = "ja", auth_mode: str = "off") -> 
     if status == "pending" and expires > 0:
         e.add_field(name=translate(language, "⏳ 承認期限", "⏳ Approval deadline"),
                     value=f"<t:{expires}:R> (<t:{expires}:T>)", inline=False)
-    e.add_field(name=translate(language, "要求ID", "Request ID"),
+    e.add_field(name=translate(language, "セッションID", "Session ID"),
                 value=f"\u0060{safe_value(req.get('request_id'))}\u0060", inline=False)
     e.set_footer(text=translate(language, 
         "DisnanaSASPAM • 未承認ならアクセス拒否" if status == "pending" else "DisnanaSASPAM • 処理済み",

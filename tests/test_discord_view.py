@@ -23,7 +23,7 @@ class DiscordViewTests(unittest.TestCase):
         self.assertIn("「alice」と「bob」", card.description)
         card = embed(dict(status="denied", first_approver=mobile, actor_id=str(GUILD)))
         self.assertIn("「alice」がアプリで承認", card.description)
-        self.assertIn(f"<@{GUILD}> がDiscordで拒否", card.description)
+        self.assertEqual(card.fields[0].value, f"<@{GUILD}> — 拒否")
         card = embed(dict(status="approved", actor_id="mobile:@everyone:"+device))
         self.assertNotIn("@everyone", str(card.to_dict()))
         card = embed(dict(status="approved", actor_id=mobile, remote_host="SASPAM-CLI-TEST"))
@@ -40,13 +40,13 @@ class DiscordViewTests(unittest.TestCase):
                 self.assertIn("\n\n", card.description)
                 self.assertIn("**ubuntu**", card.description)
                 self.assertIn("**SASPAM-CLI-TEST**", card.description)
-                self.assertNotIn("IP", card.fields[1].name)
+                fields = [f for f in card.fields if f.inline]
                 self.assertNotIn("PAM", card.description.split("\n\n")[0])
-                self.assertEqual([f.value for f in card.fields[:2]], ["oracle-cloud-sub", "SASPAM-CLI-TEST"])
-                self.assertTrue(all(f.inline for f in card.fields[:2]))
+                self.assertEqual([f.value for f in fields], ["oracle-cloud-sub", "SASPAM-CLI-TEST"])
+                self.assertEqual(len(fields), 2)
                 self.assertIn(req["request_id"], card.fields[-1].value)
                 if status in ("approved","denied"):
-                    self.assertIn(f"<@{GUILD}>", card.description)
+                    self.assertIn(f"<@{GUILD}>", card.fields[0].value)
 
     def test_original_card_layout_with_app_actor(self):
         card = embed(dict(status="approved", actor_id="mobile:tp-li:745356a8-3832-4e52-857b-a81f1f3a16be",
@@ -54,7 +54,7 @@ class DiscordViewTests(unittest.TestCase):
                           created_unix=1798894560))
         self.assertTrue(card.description.startswith("**承認済み** — 「tp-li」がアプリで承認しました\n\n"))
         self.assertEqual([f.name for f in card.fields],
-                         ["🖥️ 接続先サーバー", "🌐 テスト要求元", "📅 要求日時", "要求ID"])
+                         ["🖥️ 接続先サーバー", "🌐 接続元IP / ホスト", "📅 要求日時", "セッションID"])
         self.assertEqual([f.inline for f in card.fields], [True, True, False, False])
         self.assertIn("処理済み", card.footer.text)
 
