@@ -187,10 +187,10 @@ private struct Home: View {
                     }
                     Section {
                         Picker("承認要求の確認",selection:$polling) {
+                            Text("開いたとき＋使用中は10秒ごと").tag(true)
                             Text("手動").tag(false)
-                            Text("使用中は10秒ごと").tag(true)
-                        }
-                    } footer: { Text("定期確認はアプリを開いたときと使用中のみ行います。バックグラウンド通知はサーバー側の sudo saspam で Bark または ntfy を設定してください。") }
+                        }.pickerStyle(.inline)
+                    } footer: { Text("手動のときは右上の更新ボタンか、一覧を下に引いて確認できます。バックグラウンド通知はサーバー側の sudo saspam で Bark または ntfy を設定してください。") }
                     Section { LabeledContent("SSH承認",value:"0.6.1") } footer: {
                         Text("履歴はこのiPhoneに最新100件まで保存します。Face IDの登録を変更した場合は端末の再登録が必要です。")
                     }
@@ -264,13 +264,8 @@ private struct Home: View {
                 } else if let time = box.last {
                     ContentUnavailableView("承認待ちはありません",systemImage:"tray",description:Text("最終確認 " + time.formatted(date:.omitted,time:.standard)))
                 } else {
-                    ContentUnavailableView {
-                        Label("承認待ちを確認",systemImage:"tray")
-                    } description: { Text("登録したサーバーから承認要求を取得します。") }
-                    actions: {
-                        Button("今すぐ確認") { Task { await box.refresh() } }
-                            .buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
-                    }
+                    ContentUnavailableView("承認待ちを確認",systemImage:"tray",
+                        description:Text("右上の更新ボタンを押すか、一覧を下に引いてください。"))
                 }
             }
         }.navigationTitle("SSH承認").refreshable { await box.refresh() }
