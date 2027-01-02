@@ -336,15 +336,15 @@ pub fn main_menu() -> Result<(), String> {
             4 => crate::doctor(),
             5 => {
                 if crate::ask_yes(t(&language,
-                    "既存SSH接続・コンソール復旧・承認テスト成功を確認しましたか？ (yes/no)",
-                    "Confirm open SSH session, console recovery and successful approval test? (yes/no)"))? {
+                    "既存のSSH接続と復旧用コンソールを確保して、SSH保護を有効にしますか？",
+                    "Keep an SSH session and recovery console open. Enable SSH protection?"))? {
                     crate::enable(&["enable".into(), "--ack-recovery".into(), "--ack-tested".into()])
                 } else { Ok(()) }
             }
             6 => {
                 if crate::ask_yes(t(&language,
-                    "SSHの追加承認を解除しますか？ (yes/no)",
-                    "Disable SASPAM SSH approval? (yes/no)"))? { crate::disable() } else { Ok(()) }
+                    "SSHの追加承認を解除しますか？",
+                    "Disable SASPAM SSH approval?"))? { crate::disable() } else { Ok(()) }
             }
             7 => crate::security(&["audit".into()]),
             8 => crate::update_version(&[]),

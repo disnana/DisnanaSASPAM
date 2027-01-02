@@ -76,8 +76,8 @@ pub fn select(lang: &str, first: bool) -> Result<(), String> {
         if !ask_yes(t(lang, "Discordのみでもログイン可能です。許可しますか？", "Discord alone will allow login. Continue?"))? { return Ok(()); }
         args.push("--ack-either".into());
     }
-    if !ask_yes(t(lang, "変更中は新規SSHが拒否される場合があります。既存接続と復旧コンソールを確保し、切替テストを開始しますか？",
-        "New logins may be interrupted. Keep the session and recovery console open. Start trial?"))? {return Ok(());}
+    if !ask_yes(t(lang, "変更中は新規SSHが拒否される場合があります。既存接続と復旧コンソールを確保してください。承認テストに失敗すると元の設定に戻ります。承認方法を変更しますか？",
+        "New logins may be interrupted. Keep the session and recovery console open. A failed test restores the previous settings. Change approval method?"))? {return Ok(());}
     if first || (current == "discord" && method != "discord" && method != "iphone-2" &&
         ask_yes(t(lang, "この画面でQRを発行しますか？", "Issue a QR code now?"))?) {
         args.push("--wizard".into());

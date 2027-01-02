@@ -19,7 +19,7 @@ def tr(ja, en):
 
 
 def confirm(ja, en):
-    if input(tr(ja, en) + " [yes/no] ").strip().lower() != "yes":
+    if input(tr(ja, en) + " [y/N] ").strip().lower() not in ("y", "yes"):
         raise SystemExit(tr("中止しました", "Cancelled"))
 
 

@@ -361,7 +361,7 @@ pub fn config_menu() -> Result<(),String> {
                     vec!["承認ロール全員へ通知".into(),"@everyoneへ通知（追加確認）".into(),"メンションなし".into()]
                 };
                 let Some(i)=choose(t(&lang,"メンション対象","Mention audience"),&labels,0,&lang)? else{continue;};
-                if i==1 && !super::ask_yes(t(&lang,"@everyoneへの通知を許可しますか? (yes/no)","Allow @everyone notifications? (yes/no)"))? {continue;}
+                if i==1 && !super::ask_yes(t(&lang,"@everyoneへの通知を許可しますか?","Allow @everyone notifications?"))? {continue;}
                 args.extend(["mentions".into(),v[i].clone()]);
             }
             2 => {
@@ -399,10 +399,10 @@ pub fn config_menu() -> Result<(),String> {
                     println!("{}",t(&lang,
                         "警告: Ubuntu標準OpenSSHでは取得不可。独自SSHには脆弱性・更新不能・接続不能のリスク。この設定はOpenSSHを改造しません",
                         "WARNING: custom sshd risks missing security updates and lockout. This setting does NOT patch OpenSSH"));
-                    if !super::ask_yes(t(&lang,"実験モードのリスクを理解しましたか？ (yes/no)",
-                                          "Accept experimental display risk? (yes/no)"))? {continue;}
-                    if !super::ask_yes(t(&lang,"SSHに依存しない復旧コンソールを確認しましたか？ (yes/no)",
-                                          "Have you verified independent recovery access? (yes/no)"))? {continue;}
+                    if !super::ask_yes(t(&lang,"実験モードのリスクを理解しましたか？",
+                                          "Accept experimental display risk?"))? {continue;}
+                    if !super::ask_yes(t(&lang,"SSHに依存しない復旧コンソールを確認しましたか？",
+                                          "Have you verified independent recovery access?"))? {continue;}
                     args.extend(["auth-methods".into(),"experimental".into(),"--ack-ssh-risk".into(),"--ack-recovery".into()]);
                 } else {
                     args.extend(["auth-methods".into(),"off".into()]);
@@ -418,7 +418,7 @@ pub fn config_menu() -> Result<(),String> {
         // Changing settings while SSH PAM is active can reject pending sessions
         // temporarily. Explicitly ask rather than quietly restarting the daemon.
         let gated=fs::read_to_string(PAM_FILE).unwrap_or_default().lines().any(|l|l==MARKER);
-        let ack=!gated || super::ask_yes(t(&lang,"SSH保護中です。変更時に接続要求が拒否される場合があります。続けますか? (yes/no)","SSH protection is active. Pending requests may be denied during restart. Continue? (yes/no)"))?;
+        let ack=!gated || super::ask_yes(t(&lang,"SSH保護中です。変更時に接続要求が拒否される場合があります。続けますか?","SSH protection is active. Pending requests may be denied during restart. Continue?"))?;
         if !ack { continue; }
         config_change(&args[0],&args[1..],gated || (args[0]=="mentions" && args[1]=="everyone"))?;
     }

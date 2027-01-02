@@ -60,8 +60,8 @@ def pair(registry, user, initial):
             raise ValueError(tr("未登録または期限切れ。再発行してください。", "Registration incomplete or expired. Reissue invitation."))
         print(tr("登録ID", "Registration ID"), pair_id)
         print(tr("照合コード", "Fingerprint"), row[0])
-        if input(tr("iPhoneの登録IDと照合コードが全桁一致したら yes > ",
-                    "Type yes only if the full ID and fingerprint match the phone > ")).strip() != "yes":
+        if input(tr("iPhoneの登録IDと照合コードが全桁一致しますか？ [y/N] > ",
+                    "Do the full ID and fingerprint match the phone? [y/N] > ")).strip().lower() not in ("y", "yes"):
             raise ValueError("Cancelled")
         registry.activate(pair_id, row[0])
         active = True

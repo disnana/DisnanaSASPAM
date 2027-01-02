@@ -36,6 +36,14 @@ class PhoneMenu(unittest.TestCase):
                 admin.configure()
                 self.assertEqual(before,admin.ENV.read_text())
 
+    def test_confirm_accepts_short_answers(self):
+        for answer in ["y", "Y", "YES", " yes "]:
+            with patch("builtins.input", return_value=answer):
+                admin.confirm("確認", "Confirm")
+        for answer in ["n", "N", "no", "", "yesterday"]:
+            with patch("builtins.input", return_value=answer), self.assertRaises(SystemExit):
+                admin.confirm("確認", "Confirm")
+
     def test_legacy_serve(self):
         host = "node.example.ts.net"
         route = {"TCP":{"443":{"HTTPS":True},"8443":{"HTTPS":True}},

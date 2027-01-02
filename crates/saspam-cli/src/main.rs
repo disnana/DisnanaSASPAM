@@ -80,7 +80,24 @@ fn ask(prompt: &str, default: &str) -> Result<String, String> {
     let answer = line.trim();
     Ok(if answer.is_empty() { default.to_string() } else { answer.to_string() })
 }
-fn ask_yes(prompt: &str) -> Result<bool, String> { Ok(ask(prompt, "no")?.eq_ignore_ascii_case("yes")) }
+fn yes_no(answer: &str) -> Option<bool> {
+    match answer.trim().to_ascii_lowercase().as_str() {
+        "y" | "yes" => Some(true),
+        "" | "n" | "no" => Some(false),
+        _ => None,
+    }
+}
+
+fn ask_yes(prompt: &str) -> Result<bool, String> {
+    loop {
+        print!("{prompt} [y/N]: ");
+        io::stdout().flush().map_err(|e| e.to_string())?;
+        let mut answer = String::new();
+        io::stdin().read_line(&mut answer).map_err(|e| e.to_string())?;
+        if let Some(value) = yes_no(&answer) { return Ok(value); }
+        eprintln!("{}", tr("y または n を入力してください。", "Enter y or n."));
+    }
+}
 fn snowflake(id: &str) -> bool { (15..=22).contains(&id.len()) && id.bytes().all(|c| c.is_ascii_digit()) }
 fn parse_role_ids(input: &str) -> Result<Vec<String>, String> {
     let roles: Vec<String> = input.split(',').map(|id| id.trim().to_string()).collect();
@@ -180,7 +197,7 @@ fn setup() -> Result<(), String> {
         "1" => "roles",
         "2" => {
             println!("警告: @everyoneはこのチャンネルの閲覧可能な全員に通知を送信します");
-            if !ask_yes("@everyoneの通知を明示的に有効化しますか? (yes/no)")? {
+            if !ask_yes("@everyoneの通知を明示的に有効化しますか?")? {
                 return Err("@everyoneメンションは有効化されませんでした".into());
             }
             "everyone"
@@ -190,13 +207,13 @@ fn setup() -> Result<(), String> {
     };
     let token = interactive::secret_prompt(interactive::t(&lang,"Discord Botトークン（非表示）: ","Discord Bot Token (hidden): ")).map_err(|e| e.to_string())?;
     if token.len() < 30 || !token.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-' || b == b'_') { return Err("invalid Discord Bot token format".into()); }
-    let ntfy = ask_yes(interactive::t(&lang,"ntfy通知を有効にしますか？ (yes/no)","Enable ntfy notifications? (yes/no)"))?;
+    let ntfy = ask_yes(interactive::t(&lang,"ntfy通知を有効にしますか？","Enable ntfy notifications?"))?;
     let mut ntfy_topic = String::new();
     if ntfy {
         ntfy_topic = ask(interactive::t(&lang,"ntfyトピック（24文字以上）","ntfy topic (>=24 random characters)"), "")?;
         if !(24..=64).contains(&ntfy_topic.len()) || !ntfy_topic.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_') { return Err("ntfy topic must be 24-64 letters/digits/_/-".into()); }
     }
-    let bark = ask_yes(interactive::t(&lang,"Bark通知を有効にしますか？ (yes/no)","Enable Bark notifications? (yes/no)"))?;
+    let bark = ask_yes(interactive::t(&lang,"Bark通知を有効にしますか？","Enable Bark notifications?"))?;
     let bark_key = if bark { interactive::secret_prompt(interactive::t(&lang,"Barkデバイスキー（非表示）: ","Bark device key (hidden): ")).map_err(|e| e.to_string())? } else { String::new() };
     if bark && (bark_key.is_empty() || bark_key.contains(['\n','\r','\"'])) { return Err("invalid Bark device key".into()); }
     let config = format!("# Owned by root. Do not commit this file.\n[general]\nserver_name = {}\ntimeout_seconds = {}\nlanguage = {}\n\n[discord]\nenabled = true\nguild_id = {}\nchannel_id = {}\nallowed_role_ids = [{}]\n\n[ntfy]\nenabled = {}\nserver = \"https://ntfy.sh\"\ntopic = {}\n\n[bark]\nenabled = {}\nserver = \"https://api.day.app\"\ndevice_key = {}\ninclude_ip = false\ninclude_user = false\ninclude_server = false\n", toml_string(&server), timeout, toml_string(&lang), toml_string(&guild), toml_string(&channel), roles_toml, ntfy, toml_string(&ntfy_topic), bark, toml_string(&bark_key));
@@ -513,6 +530,12 @@ fn uninstall(args: &[String]) -> Result<(), String> {
 #[cfg(test)]
 mod role_tests {
     use super::*;
+    #[test]
+    fn yes_no_accepts_short_and_long_forms_and_defaults_to_no() {
+        for value in ["y", "Y", "yes", " YES ", "Yes"] { assert_eq!(yes_no(value), Some(true)); }
+        for value in ["", " ", "n", "N", "no", " NO ", "No"] { assert_eq!(yes_no(value), Some(false)); }
+        for value in ["yep", "yes please", "n0", "1"] { assert_eq!(yes_no(value), None); }
+    }
     #[test]
     fn test_target_can_differ_from_operator() {
         assert_eq!(test_target(&["--user".into(),"deploy".into()], true).unwrap(), "deploy");

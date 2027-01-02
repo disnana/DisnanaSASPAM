@@ -31,13 +31,13 @@ try:
     expect("iPhone連携管理", "10\r")
     if len(sys.argv) == 1:
         expect("初期セットアップ", "2\r")
-        expect("Python依存", "yes\r")
+        expect("Python依存", "y\r")
         result = expect("Enterでメニュー", timeout=150)
         assert b"Mobile components installed." in result and b"[ERROR]" not in result
     else:
         expect("初期セットアップ", "4\r")
         expect("両方必須", "2\r")
-        expect("復旧コンソール", "yes\r")
+        expect("復旧コンソール", "Y\r")
         expect("テスト対象のSSHユーザー", "deploy\r")
         expect("承認者名", "example\r")
         assert Path("/run/saspam/mobile.sock").is_socket()

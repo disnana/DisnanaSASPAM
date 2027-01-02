@@ -170,8 +170,8 @@ pub fn run(args:&[String])->Result<(),String>{
                 if !forwarded.iter().any(|s|s=="--allow-downgrade"){
                     if !std::io::stdin().is_terminal(){return Err("Explicit --allow-downgrade required".into());}
                     if !ask_yes(t(&language,
-                        "この版は現在より古いです。ダウングレードしますか？ (yes/no)",
-                        "This release is older. Confirm downgrade? (yes/no)"))?{return Ok(());}
+                        "この版は現在より古いです。ダウングレードしますか？",
+                        "This release is older. Confirm downgrade?"))?{return Ok(());}
                     forwarded.push("--allow-downgrade".into());
                 }
             },
@@ -181,8 +181,8 @@ pub fn run(args:&[String])->Result<(),String>{
                         println!("{}",t(&language,"すでに最新バージョンです","Already on this version"));
                         return Ok(());
                     }
-                    if !ask_yes(t(&language,"同じ版を再インストールしますか？ (yes/no)",
-                        "Reinstall the currently installed version? (yes/no)"))?{return Ok(());}
+                    if !ask_yes(t(&language,"同じ版を再インストールしますか？",
+                        "Reinstall the currently installed version?"))?{return Ok(());}
                     forwarded.push("--allow-reinstall".into());
                 }
             },
@@ -190,11 +190,18 @@ pub fn run(args:&[String])->Result<(),String>{
         }
     }
     println!("{}: {}",t(&language,"更新先","Target release"),chosen.tag);
-    if !auto && !forwarded.iter().any(|s|s=="--dry-run") &&
-        !ask_yes(t(&language,
-            "復旧用コンソール・既存SSH接続を確認しましたか？ 更新しますか？ (yes/no)",
-            "Confirm console recovery and an open SSH session. Proceed? (yes/no)"))? {
-        return Ok(());
+    if !auto && !forwarded.iter().any(|s|s=="--dry-run") {
+        println!("{}", t(&language,
+            "既存のSSH接続と復旧用コンソールを確保してください。",
+            "Keep your SSH session and a recovery console open."));
+        if !forwarded.iter().any(|s| s == "--skip-approval-test") {
+            println!("{}", t(&language,
+                "更新中に承認テストが自動で始まります。失敗すると旧版に戻ります。",
+                "The approval test starts automatically. Failure rolls back the update."));
+        }
+        if !ask_yes(t(&language, "更新を開始しますか？", "Start the update?"))? {
+            return Ok(());
+        }
     }
     invoke_helper(&forwarded, test_user)
 }
