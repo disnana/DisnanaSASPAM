@@ -319,17 +319,23 @@ extension Enrollment {
         guard let requests = reply.requests else { throw Issue("承認一覧を取得できません。") }
         return requests.filter { $0.deadline > Date() }
     }
-    @MainActor func decide(_ r: SSHRequest, allow: Bool) async throws -> String {
+    @MainActor func decide(_ r: SSHRequest, allow: Bool, gate: @MainActor (Duration) -> DecisionGate) async throws -> String {
         guard r.deadline > Date() else { throw Issue("期限が切れました。") }
         let action = allow ? "approve" : "deny"
         let payload = digest("saspam-decision-v2",server.pin,id,action,r.id,r.serverName,r.user,r.remoteHost,String(r.expiresUnix))
         let sig = try await KeyStore.sign(payload,pairID:id,reason:"\(r.user)@\(r.serverName) へのSSH接続を" + (allow ? "承認" : "拒否"))
-        // The system biometric sheet may still be dismissing.
-        for _ in 0..<15 where UIApplication.shared.applicationState == .inactive {
-            try await Task.sleep(for:.milliseconds(100))
-        }
-        guard r.deadline > Date(), UIApplication.shared.applicationState == .active else {
-            throw Issue("有効期限または画面の状態が変わったため送信しませんでした。")
+        // Face ID can temporarily deactivate the scene. Never resume across backgrounding.
+        let start = ContinuousClock.now
+        foreground: while true {
+            try Task.checkCancellation()
+            switch gate(start.duration(to: .now)) {
+            case .send: break foreground
+            case .wait: try await Task.sleep(for:.milliseconds(100))
+            case .expired: throw Issue("本人確認中に期限が切れました。接続元で再度要求してください。")
+            case .interrupted: throw Issue("アプリがバックグラウンドに移ったため送信を中止しました。もう一度本人確認してください。")
+            case .changed: throw Issue("確認中の要求が変わったため送信を中止しました。一覧を更新してください。")
+            case .timedOut: throw Issue("Face ID後に画面が復帰しなかったため送信を中止しました。もう一度本人確認してください。")
+            }
         }
         let proof = ["pair_id":id,"token":token,"device_signature":sig.base64URL]
         let reply = try await Exchange.send(server,["action":action,"request_id":r.id,"proof":proof])

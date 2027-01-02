@@ -31,8 +31,11 @@ private struct Event: Identifiable, Codable {
     @Published var path = [Item]()
     @Published var tab = 0
     @Published var pairing = false
+    var sceneActive = false
+    var backgroundGeneration = 0
     private var revision = 0
     private var target: ApprovalLink?
+    var hasTarget: Bool { target != nil }
     private let file = URL.applicationSupportDirectory.appending(path:"ssh-events.json")
 
     init() {
@@ -60,11 +63,11 @@ private struct Event: Identifiable, Codable {
         pairing = false
         tab = 0
         path = []
-        Task { await refresh() }
+        if sceneActive { Task { await refresh() } }
     }
 
     func refresh() async {
-        guard !busy, !syncing else { return }
+        guard sceneActive, !busy, !syncing, !Task.isCancelled else { return }
         syncing = true
         defer { syncing = false }
         let gen = revision
@@ -82,7 +85,7 @@ private struct Event: Identifiable, Codable {
                 rows += requests.map { Item(pair:pair,request:$0) }
             }
         }
-        guard gen == revision, !busy else { return }
+        guard gen == revision, !busy, sceneActive else { return }
         items = rows.sorted { $0.request.deadline < $1.request.deadline }
         failures = errors
         last = Date()
@@ -109,7 +112,14 @@ private struct Event: Identifiable, Codable {
         revision += 1
         defer { busy = false }
         do {
-            let status = try await item.pair.decide(item.request,allow:allow)
+            let generation = backgroundGeneration
+            let status = try await item.pair.decide(item.request,allow:allow) { elapsed in
+                DecisionGate.check(remaining:item.request.deadline.timeIntervalSinceNow,
+                    interrupted:self.backgroundGeneration != generation || UIApplication.shared.applicationState == .background,
+                    current:self.tab == 0 && self.path.last == item && self.items.contains(item) && !self.pairing,
+                    active:self.sceneActive && UIApplication.shared.applicationState == .active,
+                    elapsed:elapsed)
+            }
             let event = Event(id:UUID(),date:Date(),host:item.request.user+"@"+item.request.serverName,result:status)
             record(event)
             receipt = event
@@ -127,7 +137,7 @@ private struct Home: View {
     @StateObject private var box = Inbox()
     @Environment(\.scenePhase) private var phase
     @State private var clear = false
-    @AppStorage("autoSync") private var autoSync = true
+    @AppStorage("foregroundPolling") private var polling = false
     var body: some View {
         TabView(selection:$box.tab) {
             NavigationStack(path:$box.path) {
@@ -176,9 +186,12 @@ private struct Home: View {
                         LabeledContent("接続",value:"Tailscale · TLS 1.3")
                     }
                     Section {
-                        Toggle("使用中に自動更新",isOn:$autoSync)
-                    } footer: { Text("Barkの通知先と通知内容はサーバー側の sudo saspam で設定します。通知を開くと該当する要求を確認できます。") }
-                    Section { LabeledContent("SSH承認",value:"0.5") } footer: {
+                        Picker("承認要求の確認",selection:$polling) {
+                            Text("開いたとき＋使用中は10秒ごと").tag(true)
+                            Text("手動").tag(false)
+                        }.pickerStyle(.inline)
+                    } footer: { Text("手動のときは右上の更新ボタンか、一覧を下に引いて確認できます。バックグラウンド通知はサーバー側の sudo saspam で Bark または ntfy を設定してください。") }
+                    Section { LabeledContent("SSH承認",value:"0.6.1") } footer: {
                         Text("履歴はこのiPhoneに最新100件まで保存します。Face IDの登録を変更した場合は端末の再登録が必要です。")
                     }
                 }.navigationTitle("設定")
@@ -192,14 +205,23 @@ private struct Home: View {
             }
         }
         .disabled(box.busy)
-        .sheet(isPresented:$box.pairing,onDismiss:{ Task { await box.refresh() } }) { Pairing(box:box) }
+        .sheet(isPresented:$box.pairing) { Pairing(box:box) }
         .onOpenURL { box.open($0) }
-        .task(id:phase) {
+        .onChange(of:phase, initial:true) { _, next in
+            box.sceneActive = next == .active
+            if next == .background { box.backgroundGeneration += 1 }
+        }
+        .onReceive(NotificationCenter.default.publisher(for:UIApplication.didEnterBackgroundNotification)) { _ in
+            box.backgroundGeneration += 1
+        }
+        .task(id:phase == .active ? (polling ? 2 : 1) : 0) {
             guard phase == .active else { return }
-            await box.refresh()
-            while !Task.isCancelled {
-                do { try await Task.sleep(for:.seconds(10)) } catch { break }
-                if autoSync && !box.pairing { await box.refresh() }
+            box.sceneActive = true
+            if box.hasTarget || (polling && !box.pairing) { await box.refresh() }
+            while polling && !Task.isCancelled {
+                do { try await Task.sleep(for:.seconds(10)) } catch { return }
+                guard box.sceneActive else { return }
+                if !box.pairing { await box.refresh() }
             }
         }
         .alert("SSH承認",isPresented:Binding(get:{box.error != nil},set:{ if !$0 {box.error=nil} })) {
@@ -237,9 +259,14 @@ private struct Home: View {
                         Label("SSH承認を始める",systemImage:"terminal")
                     } description: { Text("サーバーで sudo saspam を開き、\niPhone連携のQRを発行してください。") }
                     actions: { Button("サーバーを追加") { box.pairing = true }.buttonStyle(.borderedProminent).buttonBorderShape(.capsule) }
+                } else if box.syncing {
+                    ProgressView("確認中")
                 } else if let time = box.last {
                     ContentUnavailableView("承認待ちはありません",systemImage:"tray",description:Text("最終確認 " + time.formatted(date:.omitted,time:.standard)))
-                } else { ProgressView("確認中") }
+                } else {
+                    ContentUnavailableView("承認待ちを確認",systemImage:"tray",
+                        description:Text("右上の更新ボタンを押すか、一覧を下に引いてください。"))
+                }
             }
         }.navigationTitle("SSH承認").refreshable { await box.refresh() }
         .toolbar {
@@ -357,6 +384,7 @@ private struct Pairing: View {
                                 defer { box.busy = false }
                                 do {
                                     let p = try await Enrollment.register(i)
+                                    box.last = nil
                                     box.servers.append(p)
                                     registered = p
                                     invite = nil

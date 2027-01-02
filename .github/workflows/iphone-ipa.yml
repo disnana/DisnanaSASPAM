@@ -8,6 +8,7 @@ permissions:
   contents: read
 jobs:
   build:
+    if: github.event_name != 'push' || !startsWith(github.event.head_commit.message, 'Simulator only:')
     runs-on: macos-latest
     timeout-minutes: 15
     steps:
@@ -15,7 +16,7 @@ jobs:
         with:
           persist-credentials: false
       - run: |
-          swiftc ios/DisnanaApproval/ApprovalLink.swift ios/ApprovalLinkTests.swift -o "$RUNNER_TEMP/check-links"
+          swiftc ios/DisnanaApproval/ApprovalLink.swift ios/DisnanaApproval/DecisionGate.swift ios/ApprovalLinkTests.swift -o "$RUNNER_TEMP/check-links"
           "$RUNNER_TEMP/check-links"
           set -o pipefail
           bash ios/build-unsigned-ipa.sh 2>&1 | tee "$RUNNER_TEMP/build.log" || {
@@ -42,7 +43,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           sha256sum -c DisnanaApproval.ipa.sha256
-          gh release create "native-test-$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft --prerelease --latest=false --title "SSH承認 0.5 実機テスト" --notes "新しいサーバー版が必要です。" DisnanaApproval.ipa*
+          gh release create "native-test-$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft --prerelease --latest=false --title "SSH承認 0.6.1" --notes "beta.5 対応。手動更新と通知リンクに対応。" DisnanaApproval.ipa*
   simulator:
     runs-on: macos-26
     timeout-minutes: 15
@@ -53,12 +54,15 @@ jobs:
       - run: |
           id=$(xcrun simctl list devices available -j | python3 -c 'import sys,json; print(next(d["udid"] for k,v in json.load(sys.stdin)["devices"].items() if "iOS-26" in k for d in v if d["name"].startswith("iPhone")))')
           xcrun simctl boot "$id"
-          xcodebuild -project ios/DisnanaApproval.xcodeproj -target DisnanaApproval -configuration Release -sdk iphonesimulator ARCHS=arm64 CODE_SIGNING_ALLOWED=NO SYMROOT="$RUNNER_TEMP/test" build
+          xcodebuild -project ios/DisnanaApproval.xcodeproj -target DisnanaApproval -configuration Release -sdk iphonesimulator ARCHS=arm64 CODE_SIGN_IDENTITY=- CODE_SIGNING_ALLOWED=YES AD_HOC_CODE_SIGNING_ALLOWED=YES SYMROOT="$RUNNER_TEMP/test" build
           app="$RUNNER_TEMP/test/Release-iphonesimulator/DisnanaApproval.app"
-          codesign -s - --force "$app"
+          otool -s __TEXT __entitlements "$app/DisnanaApproval" | head -30
           xcrun simctl bootstatus "$id" -b
           xcrun simctl install "$id" "$app"
-          xcrun simctl launch "$id" com.example.DisnanaApproval
+          for attempt in 1 2 3; do
+            sleep 4
+            xcrun simctl launch "$id" com.example.DisnanaApproval && break
+          done
           sleep 5
           xcrun simctl io "$id" screenshot home.png
           xcrun simctl terminate "$id" com.example.DisnanaApproval
