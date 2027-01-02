@@ -94,54 +94,63 @@ def embed(req: dict[str, Any], language: str = "ja", auth_mode: str = "off") -> 
     colors = {"pending": 0xE3A008, "approved": 0x2ECC71, "denied": 0xE74C3C, "expired": 0x778899}
     titles = {
         "pending": ("🔐 SSHログイン承認リクエスト", "🔐 SSH Login Approval"),
-        "approved": ("✅ SSH接続の承認が完了しました", "✅ SSH Approval Complete"),
+        "approved": ("✅ SSHログインを承認しました", "✅ SSH Login Approved"),
         "denied": ("⛔ SSHログインを拒否しました", "⛔ SSH Login Denied"),
         "expired": ("⏰ SSHログイン承認がタイムアウトしました", "⏰ SSH Approval Timed Out"),
     }
-    descriptions = {
-        "pending": ("次の接続に心当たりがある場合のみ承認してください。", "Approve only if you recognize this connection."),
-        "approved": ("SSH接続に必要な追加承認が完了しました。", "Additional SSH approval is complete."),
-        "denied": ("**拒否済み** — このログインは許可されません", "**Denied** — This login was rejected"),
-        "expired": ("**期限切れ** — 必要な承認が期限内に揃いませんでした。", "**Expired** — Required approvals were not completed in time"),
+    states = {
+        "pending": ("承認待ち", "Pending"),
+        "approved": ("承認済み", "Approved"),
+        "denied": ("拒否済み", "Denied"),
+        "expired": ("期限切れ", "Expired"),
     }
-    title_ja, title_en = titles.get(status, ("🛡️ SSHログイン確認", "🛡️ SSH Login"))
-    desc_ja, desc_en = descriptions.get(status, ("状態不明", "Unknown status"))
+    fallback = {
+        "pending": ("接続内容を確認してください", "Review the connection details"),
+        "approved": ("必要な承認が揃いました", "All required approvals received"),
+        "denied": ("要求が拒否されました", "Request denied"),
+        "expired": ("必要な承認が期限内に揃いませんでした", "Required approvals were not completed in time"),
+    }
     user = safe_value(req.get("user"))
     remote = safe_value(req.get("remote_host"))
     hostname = safe_value(req.get("server_name"))
     actor = str(req.get("actor_id") or "")
     test = req.get("remote_host") == "SASPAM-CLI-TEST"
-    title = translate(language, title_ja, title_en)
-    text = translate(language, desc_ja, desc_en)
     if test:
-        test_titles = {
+        titles = {
             "pending": ("🔐 SSH承認テストのリクエスト", "🔐 SSH Approval Test"),
             "approved": ("✅ SSH承認テストに成功しました", "✅ SSH Approval Test Passed"),
             "denied": ("⛔ SSH承認テストを拒否しました", "⛔ SSH Approval Test Denied"),
             "expired": ("⏰ SSH承認テストの期限が切れました", "⏰ SSH Approval Test Expired"),
         }
-        title = translate(language, *test_titles.get(status, ("SSH承認テスト", "SSH Approval Test")))
-        text = translate(language, "テスト用の要求です。SSH接続は開始されません。",
-                         "Test request only. No SSH connection will be opened.")
-    lines = []
+    title = translate(language, *titles.get(status, ("🛡️ SSHログイン確認", "🛡️ SSH Login")))
+    state = translate(language, *states.get(status, ("状態不明", "Unknown")))
+    detail = translate(language, *fallback.get(status, ("状態を確認してください", "Check request status")))
+    previous = ""
     if status in ("approved", "denied"):
-        lines = [decision_text(str(req.get("first_approver") or ""), True, language),
-                 decision_text(actor, status == "approved", language)]
-    elif actor and status in ("pending", "expired"):
-        lines = [decision_text(actor, True, language), text]
-        if status == "pending" and lines[0]:
-            lines[1] = (translate(language, "Discordでの承認待ちです。", "Waiting for Discord approval.")
-                        if actor.startswith("mobile:") else
-                        translate(language, "アプリでの承認待ちです。", "Waiting for app approval."))
-    description = "\n".join(filter(None, lines)) or text
-    e = discord.Embed(title=title, description=description, color=colors.get(status, 0x778899))
+        previous = decision_text(str(req.get("first_approver") or ""), True, language)
+        detail = decision_text(actor, status == "approved", language) or detail
+    elif status in ("pending", "expired") and actor:
+        previous = decision_text(actor, True, language)
+        if previous and status == "pending":
+            detail = (translate(language, "Discordで承認または拒否してください", "Approve or deny in Discord")
+                      if actor.startswith("mobile:") else
+                      translate(language, "アプリでの承認を待っています", "Waiting for app approval"))
+
+    # Preserve the original two-paragraph layout. Discord sizes the card to its content.
+    summary = f"**{state}** — {detail}"
+    if previous:
+        summary += "\n" + translate(language, "先に ", "Earlier — ") + previous
     if test:
-        e.add_field(name=translate(language, "🖥️ 接続先サーバー", "🖥️ Server"), value=hostname, inline=True)
-        e.add_field(name=translate(language, "👤 テスト対象ユーザー", "👤 Test account"), value=user, inline=True)
+        context = translate(language, f"**{remote}** から **{user}** の承認テストを実行しました",
+                            f"**{remote}** requested an approval test for user **{user}**.")
     else:
-        e.add_field(name=translate(language, "🖥️ 接続先", "🖥️ Destination"),
-                    value=f"**{user}**@{hostname}", inline=True)
-        e.add_field(name=translate(language, "🌐 接続元IP / ホスト", "🌐 Source IP / Host"), value=remote, inline=True)
+        context = translate(language, f"ユーザー **{user}** が **{remote}** からログインを試みています"
+                            if status == "pending" else f"ユーザー **{user}** が **{remote}** からログインを試みました",
+                            f"User **{user}** requested access from **{remote}**.")
+    e = discord.Embed(title=title, description=summary + "\n\n" + context, color=colors.get(status, 0x778899))
+    e.add_field(name=translate(language, "🖥️ 接続先サーバー", "🖥️ Server"), value=hostname, inline=True)
+    source = ("🌐 テスト要求元", "🌐 Test source") if test else ("🌐 接続元IP / ホスト", "🌐 Source IP / Host")
+    e.add_field(name=translate(language, *source), value=remote, inline=True)
     # Off by default, including on existing installations without the env setting.
     # This only changes presentation, never SSH approval decisions.
     if not test and auth_mode == "experimental":
@@ -174,7 +183,7 @@ def embed(req: dict[str, Any], language: str = "ja", auth_mode: str = "off") -> 
     if status == "pending" and expires > 0:
         e.add_field(name=translate(language, "⏳ 承認期限", "⏳ Approval deadline"),
                     value=f"<t:{expires}:R> (<t:{expires}:T>)", inline=False)
-    e.add_field(name=translate(language, "🔎 要求ID", "🔎 Request ID"),
+    e.add_field(name=translate(language, "要求ID", "Request ID"),
                 value=f"\u0060{safe_value(req.get('request_id'))}\u0060", inline=False)
     e.set_footer(text=translate(language, 
         "DisnanaSASPAM • 未承認ならアクセス拒否" if status == "pending" else "DisnanaSASPAM • 処理済み",
@@ -275,7 +284,7 @@ class RequestView(discord.ui.View):
                             item.disabled = True
                     await interaction.message.edit(
                         embed=embed(updated, self.language, getattr(interaction.client, "auth_mode", "off")),
-                        view=self if updated.get("status") == "pending" else None,
+                        view=self,
                     )
                 else:
                     LOG.warning("Unable to load finalized state for request %s", self.request_id)
@@ -354,7 +363,11 @@ class SaspamBot(discord.Client):
                         if row["status"] == "pending":
                             continue
                         message = await ch.fetch_message(message_id)
-                        await message.edit(embed=embed(row, self.language, self.auth_mode), view=None)
+                        await message.edit(
+                            embed=embed(row, self.language, self.auth_mode),
+                            view=RequestView(req_id, self.guild_id, self.channel_id, self.allowed_roles,
+                                             done=True, language=self.language),
+                        )
                     self.partial.discard(req_id)
                     del self.messages[req_id]
                     save_state(self.messages)

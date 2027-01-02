@@ -18,7 +18,7 @@ class DiscordViewTests(unittest.TestCase):
             card = embed(dict(status=status, actor_id=mobile))
             self.assertIn(f"「alice」がアプリで{verb}しました", card.description)
             self.assertNotIn(device, str(card.to_dict()))
-            self.assertNotIn("PAM", card.description)
+            self.assertNotIn("PAM", card.description.split("\n\n")[0])
         card = embed(dict(status="approved", actor_id=mobile+"+bob:"+device))
         self.assertIn("「alice」と「bob」", card.description)
         card = embed(dict(status="denied", first_approver=mobile, actor_id=str(GUILD)))
@@ -37,12 +37,26 @@ class DiscordViewTests(unittest.TestCase):
             for lang in ("ja", "en"):
                 card = embed(dict(req, status=status), lang)
                 self.assertTrue(card.title.startswith(icon))
-                self.assertNotIn("SASPAM-CLI-TEST", str(card.to_dict()))
-                self.assertEqual([f.value for f in card.fields[:2]], ["oracle-cloud-sub", "ubuntu"])
+                self.assertIn("\n\n", card.description)
+                self.assertIn("**ubuntu**", card.description)
+                self.assertIn("**SASPAM-CLI-TEST**", card.description)
+                self.assertNotIn("IP", card.fields[1].name)
+                self.assertNotIn("PAM", card.description.split("\n\n")[0])
+                self.assertEqual([f.value for f in card.fields[:2]], ["oracle-cloud-sub", "SASPAM-CLI-TEST"])
                 self.assertTrue(all(f.inline for f in card.fields[:2]))
                 self.assertIn(req["request_id"], card.fields[-1].value)
                 if status in ("approved","denied"):
                     self.assertIn(f"<@{GUILD}>", card.description)
+
+    def test_original_card_layout_with_app_actor(self):
+        card = embed(dict(status="approved", actor_id="mobile:tp-li:745356a8-3832-4e52-857b-a81f1f3a16be",
+                          user="ubuntu", remote_host="SASPAM-CLI-TEST", server_name="oracle-cloud-sub",
+                          created_unix=1798894560))
+        self.assertTrue(card.description.startswith("**承認済み** — 「tp-li」がアプリで承認しました\n\n"))
+        self.assertEqual([f.name for f in card.fields],
+                         ["🖥️ 接続先サーバー", "🌐 テスト要求元", "📅 要求日時", "要求ID"])
+        self.assertEqual([f.inline for f in card.fields], [True, True, False, False])
+        self.assertIn("処理済み", card.footer.text)
 
     def test_persistent_request_buttons(self):
         view = RequestView("00000000-0000-0000-0000-000000000001", GUILD, CHANNEL, ROLES)
@@ -147,7 +161,10 @@ class DiscordViewTests(unittest.TestCase):
         }
         pending = embed(req)
         self.assertIn("SSHログイン承認リクエスト", pending.title)
-        self.assertIn("ubuntu", pending.fields[0].value)
+        self.assertIn("**承認待ち** — ", pending.description)
+        self.assertIn("\n\nユーザー **ubuntu** が **192.0.2.1** からログインを試みています", pending.description)
+        self.assertEqual("🖥️ 接続先サーバー", pending.fields[0].name)
+        self.assertEqual("🌐 接続元IP / ホスト", pending.fields[1].name)
         self.assertIn("example-host", pending.fields[0].value)
         self.assertEqual("192.0.2.1", pending.fields[1].value)
         self.assertTrue(all(f.inline for f in pending.fields[:2]))
