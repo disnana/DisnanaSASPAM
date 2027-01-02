@@ -222,7 +222,7 @@ if [[ $(cat "$TX/was-active-daemon") == 1 ]]; then systemctl is-active --quiet s
 if [[ $(cat "$TX/was-active-bot") == 1 ]]; then systemctl is-active --quiet saspam-discord.service; fi
 if (( SKIP_TEST == 0 )); then
   echo 'The new version needs an SSH approval test; this is not an SSH bypass.'
-  timeout -k 5 200 /usr/local/bin/saspam test || {
+  timeout --foreground -k 5 200 /usr/local/bin/saspam test || {
     echo 'New version was not approved. Restoring previous version.' >&2; exit 1;
   }
 fi

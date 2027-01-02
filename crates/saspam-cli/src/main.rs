@@ -36,13 +36,13 @@ fn run(args: &[String]) -> Result<(), String> {
         "menu" => interactive::main_menu(),
         "iphone" => phone::menu(),
         "bark" => settings::bark::menu(),
-        "pair-in-trial" => phone::registry("first"),
+        "pair-in-trial" => phone::pair_trial(&args[1..]),
         "config" => settings::config_command(&args[1..]),
         "notify" => settings::notify_command(&args[1..]),
         "update" => update_version(&args[1..]),
         "status" => status(),
         "doctor" => doctor(),
-        "test" => test_login(),
+        "test" => test_with_args(&args[1..]),
         "enable" => enable(args),
         "disable" => disable(),
         "uninstall" => uninstall(args),
@@ -56,7 +56,7 @@ fn update_version(args: &[String]) -> Result<(), String> {
 
 fn help() {
     let lang = settings::current_language();
-    let common = "\n  sudo saspam doctor / test / status\n  sudo saspam enable --ack-recovery --ack-tested\n  sudo saspam disable\n  sudo saspam security audit|apply|rollback\n  sudo saspam uninstall --yes";
+    let common = "\n  sudo saspam doctor / test / status\n  sudo saspam test [--user USER]\n  sudo saspam enable --ack-recovery --ack-tested\n  sudo saspam disable\n  sudo saspam security audit|apply|rollback\n  sudo saspam uninstall --yes";
     if lang == "en" {
         println!("DisnanaSASPAM v{} | SSH post-authentication approval\n  saspam / saspam menu            Interactive dashboard\n  sudo saspam setup               Initial setup / language\n  sudo saspam config              Partial settings menu\n  sudo saspam config show         Display current settings\n  sudo saspam config set language ja|en [--ack-interruption]\n  sudo saspam config set mentions roles|everyone|none\n  sudo saspam config set ntfy on|off|topic [VALUE]\n  sudo saspam config set bark on|off|key\n  sudo saspam config set approval discord|iphone|iphone-2|both|either --ack-recovery [--ack-either] [--enroll] [--ack-interruption]\n  sudo saspam iphone / sudo saspam bark\n  sudo saspam config set auth-methods off|experimental\n  sudo saspam notify test ntfy|bark|all\n  sudo saspam update / update --latest / update --list
   sudo saspam update --version vX.Y.Z[-alpha.N]{}\nConsole, sudo, su are not modified.",env!("CARGO_PKG_VERSION"),common);
@@ -312,10 +312,39 @@ fn status() -> Result<(), String> {
     }
     Ok(())
 }
-fn test_login() -> Result<(), String> {
+fn valid_test_user(name: &str) -> Result<String, String> {
+    if !(1..=64).contains(&name.len()) || !name.bytes().all(|c| c.is_ascii_alphanumeric() || b"_.-".contains(&c)) {
+        return Err("SSHユーザー名を指定してください / Specify a valid SSH username (--user USER)".into());
+    }
+    Ok(name.to_owned())
+}
+
+fn test_target(args: &[String], mobile: bool) -> Result<String, String> {
+    match args {
+        [flag, value] if flag == "--user" => return valid_test_user(value),
+        [] => {}
+        _ => return Err("Usage: sudo saspam test [--user USER]".into()),
+    }
+    let default = env::var("SUDO_USER").unwrap_or_default();
+    if !mobile { return valid_test_user(if default.is_empty() { "root" } else { &default }); }
+    let default = if default == "root" { "" } else { &default };
+    // Legacy update helpers run timeout in a separate process group without terminal input.
+    let interactive = io::stdin().is_terminal() && unsafe { libc::tcgetpgrp(0) == libc::getpgrp() };
+    if interactive {
+        let name = ask(tr("テスト対象のSSHユーザー（端末に許可する名前）",
+                          "SSH user for the test (authorized on the phone)"), default)?;
+        return valid_test_user(&name);
+    }
+    valid_test_user(default)
+}
+
+fn test_login() -> Result<(), String> { test_with_args(&[]) }
+
+fn test_with_args(args: &[String]) -> Result<(), String> {
     root()?;
+    let user = test_target(args, mobile_required())?;
     doctor()?;
-    let user = env::var("SUDO_USER").unwrap_or_else(|_| "root".into());
+    println!("SASPAM-CLI-TEST → {user}");
     if matches!(settings::current_method(), Ok("both" | "either")) {
         println!("{}", if settings::current_method()? == "both" {
             tr("DiscordとiPhoneの両方で承認してください","Approve on both Discord and iPhone")
@@ -451,6 +480,14 @@ fn uninstall(args: &[String]) -> Result<(), String> {
 #[cfg(test)]
 mod role_tests {
     use super::*;
+    #[test]
+    fn test_target_can_differ_from_operator() {
+        assert_eq!(test_target(&["--user".into(),"deploy".into()], true).unwrap(), "deploy");
+        for bad in ["", "a b", "x\nroot", "user@host", "a/b"] {
+            assert!(test_target(&["--user".into(),bad.into()], true).is_err());
+        }
+        assert!(test_target(&["--user".into()], false).is_err());
+    }
     #[test]
     fn comma_separated_roles_are_trimmed() {
         let ids = parse_role_ids("123456789012345678, 987654321098765432").unwrap();

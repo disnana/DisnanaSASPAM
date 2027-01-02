@@ -38,10 +38,11 @@ try:
         expect("初期セットアップ", "4\r")
         expect("両方必須", "2\r")
         expect("復旧コンソール", "yes\r")
+        expect("テスト対象のSSHユーザー", "deploy\r")
         expect("承認者名", "example\r")
         assert Path("/run/saspam/mobile.sock").is_socket()
         assert Path("/run/saspam/bot.sock").is_socket()
-        expect("許可するSSH", "\r")
+        expect("許可するSSHユーザー（空白区切り） [deploy]", "\r")
         expect("QR（暗い背景）", "1\r")
         qr = expect("Face ID登録が終わったら", "\r")
         assert "█".encode() in qr

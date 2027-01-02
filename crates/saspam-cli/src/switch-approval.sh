@@ -78,13 +78,13 @@ sleep 2
 exec 9>&-
 if [[ $mode != discord && $2 == wizard ]]; then
   echo '6分以内に登録し、承認テストを行ってください / Complete pairing within 6 minutes.'
-  timeout --foreground -k 5 360 /usr/local/bin/saspam pair-in-trial </dev/tty
+  timeout --foreground -k 5 360 /usr/local/bin/saspam pair-in-trial --user "$3" </dev/tty
 elif [[ $mode != discord && $2 == enroll ]]; then
   echo '別の管理端末で登録と有効化を完了し、6分以内に test と入力してください。'
   echo 'Finish enrollment and activation in a second console, then enter test within 6 minutes.'
   read -rt 360 answer </dev/tty && [[ $answer == test ]] || exit 1
 fi
-timeout -k 5 200 /usr/local/bin/saspam test
+timeout -k 5 200 /usr/local/bin/saspam test --user "$3"
 exec 9>"$tx/lock"
 flock 9
 [[ -e $tx/pending ]] && cmp -s "$cfg" "$tx/candidate" || exit 1

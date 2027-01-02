@@ -28,7 +28,17 @@ fn setup(action: &str, lang: &str) -> Result<(), String> {
     run(&mut cmd)
 }
 
+pub fn pair_trial(args: &[String]) -> Result<(), String> {
+    root()?;
+    registry_for("first", super::test_target(args, true)?)
+}
+
 pub fn registry(action: &str) -> Result<(), String> {
+    let user = std::env::var("SUDO_USER").unwrap_or_default();
+    registry_for(action, if user == "root" { String::new() } else { user })
+}
+
+fn registry_for(action: &str, user: String) -> Result<(), String> {
     root()?;
     if !super::mobile_required() || !super::service_active("saspam-mobile-verifier") {
         return Err("先に初期セットアップを実行してください / Run initial setup first".into());
@@ -37,7 +47,6 @@ pub fn registry(action: &str) -> Result<(), String> {
     let pins = env.lines().filter_map(|s| s.trim().strip_prefix("SASPAM_PIN=")).collect::<Vec<_>>();
     if pins.len() != 1 || pins[0].is_empty() { return Err("Check SASPAM_PIN".into()); }
     let ip = env.lines().find_map(|s| s.strip_prefix("SASPAM_IP=")).ok_or("Check SASPAM_IP")?;
-    let user = std::env::var("SUDO_USER").unwrap_or_else(|_| "root".into());
     run(Command::new("/usr/sbin/runuser").args(["-u","saspam-verify","--",
         "/opt/saspam/mobile-venv/bin/python","-I","-c",include_str!("phone_pair.py"),
         action,&settings::current_language(),pins[0],&user,ip]))

@@ -23,7 +23,7 @@ class ApprovalSwitch(unittest.TestCase):
         self.cfg.with_name("mobile.env").write_text("SASPAM_PIN=test\n")
         self.command("opt/saspam/mobile-venv/bin/python", "exit 0")
         self.command("usr/local/bin/saspamd", 'exit "$CHECK"')
-        self.command("usr/local/bin/saspam", 'exit "$TEST"')
+        self.command("usr/local/bin/saspam", '[[ "$*" == "test --user deploy" ]] || exit 99; exit "$TEST"')
         self.command("systemctl", '''
 echo "$@" >> "$LOG"
 case "$1" in
@@ -43,7 +43,7 @@ esac''')
 
     def switch(self, check=0, timer=0, test=0):
         result = subprocess.run(
-            ["bash", "-c", self.script, "trial", "iphone", "test"],
+            ["bash", "-c", self.script, "trial", "iphone", "test", "deploy"],
             env=dict(os.environ, PATH=str(self.root) + ":" + os.environ["PATH"],
                      CHECK=str(check), TIMER=str(timer), TEST=str(test), LOG=str(self.root / "log")),
             input=b"original\n\0candidate\n", capture_output=True, timeout=8)

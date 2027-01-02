@@ -186,9 +186,10 @@ fn trial(cfg: &toml::Value, original: &str, stage: &str, ack: bool) -> Result<()
         return Err("Wait for pending approvals to finish".into());
     }
     let candidate = toml::to_string_pretty(cfg).map_err(|e| e.to_string())?;
+    let test_user = super::test_target(&[], approval_method(cfg) != "discord")?;
     let mut child = Command::new("/bin/bash")
         .args(["-c", include_str!("switch-approval.sh"), "saspam-switch",
-               approval_method(cfg), stage])
+               approval_method(cfg), stage, &test_user])
         .stdin(std::process::Stdio::piped()).spawn().map_err(|e| e.to_string())?;
     let write = {
         let mut pipe = child.stdin.take().ok_or("missing configuration pipe")?;
