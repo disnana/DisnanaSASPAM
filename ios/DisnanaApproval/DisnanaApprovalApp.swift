@@ -209,7 +209,7 @@ private struct Home: View {
                         Text("オンにすると、アプリを開いたときに確認し、使用中は10秒ごとに更新します。自動確認がオフでも、右上の更新ボタンや下へのスワイプで確認できます。")
                         Text("バックグラウンド通知はサーバーの sudo saspam で Bark または ntfy を設定してください。")
                     }
-                    Section { LabeledContent("SSH承認",value:"0.6.1") } footer: {
+                    Section { LabeledContent("SSH承認",value:"0.6.2") } footer: {
                         Text("履歴はこのiPhoneに最新100件まで保存します。Face IDの登録を変更した場合は端末の再登録が必要です。")
                     }
                 }.navigationTitle("設定")
